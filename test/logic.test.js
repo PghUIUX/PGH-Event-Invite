@@ -1,0 +1,324 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { handle, freshDb } from '../js/logic.js';
+
+const env = { ADMIN_EMAIL: 'boss@pgh.test', ADMIN_PASSWORD: 'correct horse' };
+let clock = 1_700_000_000_000;
+const setup = () => ({ db: freshDb() });
+const call = async (db, method, path, { body, token } = {}) => handle(db, { method, path, body, token, env, now: clock });
+const ok = async (db, method, path, opts) => {
+  const r = await call(db, method, path, opts);
+  assert.equal(r.status, 200, `${method} ${path} -> ${r.status} ${JSON.stringify(r.json)}`);
+  return r.json;
+};
+const fail = async (db, method, path, status, opts) => {
+  const r = await call(db, method, path, opts);
+  assert.equal(r.status, status, `${method} ${path} expected ${status}, got ${r.status} ${JSON.stringify(r.json)}`);
+  return r.json;
+};
+
+async function adminAndEvent(db, extra = {}) {
+  const { token } = await ok(db, 'POST', '/api/admin/login', { body: { email: 'BOSS@pgh.test', password: 'correct horse' } });
+  const e = await ok(db, 'POST', '/api/admin/events', { token, body: { name: 'Year-End 2026', max: 8, budget: 100, wishMax: 3, wishMin: 2, ...extra } });
+  return { token, e };
+}
+async function join(db, code, name, pin = '1234') {
+  const { token } = await ok(db, 'POST', `/api/join/${code}/register`, { body: { name, passcode: pin } });
+  return token;
+}
+
+test('admin login: wrong password, lockout, and right password', async () => {
+  const { db } = setup();
+  await fail(db, 'POST', '/api/admin/login', 401, { body: { email: 'boss@pgh.test', password: 'nope' } });
+  for (let i = 0; i < 9; i++) await call(db, 'POST', '/api/admin/login', { body: { email: 'x', password: 'x' } });
+  await fail(db, 'POST', '/api/admin/login', 429, { body: { email: 'boss@pgh.test', password: 'correct horse' } });
+  clock += 11 * 60_000;
+  await ok(db, 'POST', '/api/admin/login', { body: { email: 'boss@pgh.test', password: 'correct horse' } });
+});
+
+test('admin routes need a login; participants cannot use them', async () => {
+  const { db } = setup();
+  await fail(db, 'GET', '/api/admin/events', 401);
+  const { e } = await adminAndEvent(db);
+  const pt = await join(db, e.code, 'Mei Ling');
+  await fail(db, 'GET', '/api/admin/events', 401, { token: pt });
+  await fail(db, 'POST', `/api/admin/events/${e.id}/draw`, 401, { token: pt });
+});
+
+test('event settings are validated', async () => {
+  const { db } = setup();
+  const { token } = await ok(db, 'POST', '/api/admin/login', { body: { email: 'boss@pgh.test', password: 'correct horse' } });
+  await fail(db, 'POST', '/api/admin/events', 400, { token, body: { name: '', max: 8, budget: 100, wishMax: 3, wishMin: 2 } });
+  await fail(db, 'POST', '/api/admin/events', 400, { token, body: { name: 'A', max: 1, budget: 100, wishMax: 3, wishMin: 2 } });
+  await fail(db, 'POST', '/api/admin/events', 400, { token, body: { name: 'A', max: 5, budget: 100, wishMax: 2, wishMin: 3 } });
+  await fail(db, 'POST', '/api/admin/events', 400, { token, body: { name: 'A', max: 5, budget: -5, wishMax: 3, wishMin: 2 } });
+});
+
+test('registration: passcode rules, duplicate names, capacity', async () => {
+  const { db } = setup();
+  const { e } = await adminAndEvent(db, { max: 2 });
+  await fail(db, 'POST', `/api/join/${e.code}/register`, 400, { body: { name: 'A', passcode: '12' } });
+  await fail(db, 'POST', `/api/join/${e.code}/register`, 400, { body: { name: 'A', passcode: 'abcd' } });
+  await join(db, e.code, 'Mei Ling');
+  await fail(db, 'POST', `/api/join/${e.code}/register`, 409, { body: { name: '  mei   LING ', passcode: '1234' } });
+  await join(db, e.code, 'Ahmad');
+  await fail(db, 'POST', `/api/join/${e.code}/register`, 409, { body: { name: 'Third', passcode: '1234' } });
+  await fail(db, 'GET', '/api/join/nope-0000', 404);
+});
+
+test('passcodes are not stored in plain text and never sent to the admin', async () => {
+  const { db } = setup();
+  const { token, e } = await adminAndEvent(db);
+  await join(db, e.code, 'Mei Ling', '4821');
+  assert.ok(!JSON.stringify(db).includes('4821'));
+  const view = await ok(db, 'GET', `/api/admin/events/${e.id}`, { token });
+  assert.ok(!JSON.stringify(view).includes('hash'));
+  assert.ok(!JSON.stringify(view).includes('salt'));
+});
+
+test('login lockout after 5 wrong passcodes', async () => {
+  const { db } = setup();
+  const { e } = await adminAndEvent(db);
+  await join(db, e.code, 'Mei Ling', '1111');
+  for (let i = 0; i < 5; i++) await fail(db, 'POST', `/api/join/${e.code}/login`, 401, { body: { name: 'Mei Ling', passcode: '0000' } });
+  await fail(db, 'POST', `/api/join/${e.code}/login`, 429, { body: { name: 'Mei Ling', passcode: '1111' } });
+  clock += 16 * 60_000;
+  await ok(db, 'POST', `/api/join/${e.code}/login`, { body: { name: 'Mei Ling', passcode: '1111' } });
+});
+
+test('pending people cannot save a wishlist until approved; approval gives a number', async () => {
+  const { db } = setup();
+  const { token, e } = await adminAndEvent(db);
+  const pt = await join(db, e.code, 'Mei Ling');
+  const wish = [{ name: 'Mug', price: 20 }, { name: 'Book', price: 30 }];
+  await fail(db, 'PUT', '/api/me/wishlist', 409, { token: pt, body: { wish } });
+  const id = (await ok(db, 'GET', `/api/admin/events/${e.id}`, { token })).members[0].id;
+  const after = await ok(db, 'POST', `/api/admin/events/${e.id}/members/${id}/approve`, { token });
+  assert.equal(after.members[0].no, 1);
+  await ok(db, 'PUT', '/api/me/wishlist', { token: pt, body: { wish } });
+});
+
+test('wishlist rules: minimum, maximum, budget', async () => {
+  const { db } = setup();
+  const { token, e } = await adminAndEvent(db);
+  const pt = await join(db, e.code, 'Mei Ling');
+  const id = (await ok(db, 'GET', `/api/admin/events/${e.id}`, { token })).members[0].id;
+  await ok(db, 'POST', `/api/admin/events/${e.id}/members/${id}/approve`, { token });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ name: 'One', price: 5 }] } });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [1, 2, 3, 4].map((n) => ({ name: 'G' + n, price: 5 })) } });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ name: 'A', price: 5 }, { name: 'B', price: 500 }] } });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ name: '', price: 5 }, { name: 'B', price: 5 }] } });
+  const r = await ok(db, 'PUT', '/api/me/wishlist', { token: pt, body: { wish: [{ name: 'A', price: 5 }, { name: 'B', price: 99.5 }] } });
+  assert.equal(r.me.submitted, true);
+});
+
+async function fullEvent(db, n = 4) {
+  const { token, e } = await adminAndEvent(db);
+  const tokens = [];
+  for (let i = 1; i <= n; i++) tokens.push(await join(db, e.code, 'P' + i));
+  const members = (await ok(db, 'GET', `/api/admin/events/${e.id}`, { token })).members;
+  for (const m of members) await ok(db, 'POST', `/api/admin/events/${e.id}/members/${m.id}/approve`, { token });
+  return { token, e, tokens, members };
+}
+
+test('draw does not need everyone to save; nobody draws themselves', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 5);
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[0], body: { wish: [{ name: 'A', price: 5 }, { name: 'B', price: 5 }] } });
+  const d = await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  const ids = d.members.map((m) => m.id);
+  const targets = d.members.map((m) => m.target);
+  assert.equal(new Set(targets).size, ids.length);
+  d.members.forEach((m) => assert.notEqual(m.target, m.id));
+  await fail(db, 'POST', `/api/admin/events/${e.id}/draw`, 409, { token });
+});
+
+test('draw needs 2 approved participants', async () => {
+  const { db } = setup();
+  const { token, e } = await adminAndEvent(db);
+  await fail(db, 'POST', `/api/admin/events/${e.id}/draw`, 409, { token });
+});
+
+test('participants only learn their recipient after opening the envelope', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 3);
+  await fail(db, 'POST', '/api/me/envelope', 409, { token: tokens[0] });
+  await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  const before = await ok(db, 'GET', '/api/me', { token: tokens[0] });
+  assert.equal(before.recipient, null);
+  assert.ok(!JSON.stringify(before).includes('target'));
+  const opened = await ok(db, 'POST', '/api/me/envelope', { token: tokens[0] });
+  assert.ok(opened.recipient && opened.recipient.name);
+  assert.notEqual(opened.recipient.name, 'P1');
+});
+
+test('after the draw, saving a wishlist notifies the giver (not the recipient)', async () => {
+  const { db } = setup();
+  const { token, e, tokens, members } = await fullEvent(db, 3);
+  const d = await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  const byId = Object.fromEntries(d.members.map((m) => [m.id, m]));
+  const idx = 0;
+  const me = members[idx].id;
+  const giver = d.members.find((m) => m.target === me);
+  const giverTok = tokens[members.findIndex((m) => m.id === giver.id)];
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[idx], body: { wish: [{ name: 'A', price: 5 }, { name: 'B', price: 5 }] } });
+  const g = await ok(db, 'GET', '/api/me', { token: giverTok });
+  assert.equal(g.me.notices.length, 1);
+  assert.match(g.me.notices[0].text, /added their wishlist/);
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[idx], body: { wish: [{ name: 'A', price: 6 }, { name: 'B', price: 5 }] } });
+  const g2 = await ok(db, 'GET', '/api/me', { token: giverTok });
+  assert.equal(g2.me.notices.length, 2);
+  assert.match(g2.me.notices[1].text, /updated their wishlist/);
+  const own = await ok(db, 'GET', '/api/me', { token: tokens[idx] });
+  assert.equal(own.me.notices.length, 0);
+  await ok(db, 'POST', '/api/me/notices/seen', { token: giverTok });
+  assert.equal((await ok(db, 'GET', '/api/me', { token: giverTok })).me.notices.length, 0);
+  assert.ok(byId[me]);
+});
+
+test('closing wishlist editing blocks every save until reopened', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 3);
+  const wish = [{ name: 'A', price: 5 }, { name: 'B', price: 5 }];
+  await ok(db, 'POST', `/api/admin/events/${e.id}/lock`, { token, body: { locked: true } });
+  await fail(db, 'PUT', '/api/me/wishlist', 409, { token: tokens[0], body: { wish } });
+  await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  await fail(db, 'PUT', '/api/me/wishlist', 409, { token: tokens[0], body: { wish } });
+  await ok(db, 'POST', `/api/admin/events/${e.id}/lock`, { token, body: { locked: false } });
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[0], body: { wish } });
+});
+
+test('changing settings: sent back to "not saved" when minimum is raised; max cannot go below saved', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 3);
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[0], body: { wish: [{ name: 'A', price: 5 }, { name: 'B', price: 5 }] } });
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[1], body: { wish: [{ name: 'A', price: 5 }, { name: 'B', price: 5 }, { name: 'C', price: 5 }] } });
+  await fail(db, 'PATCH', `/api/admin/events/${e.id}/settings`, 400, { token, body: { wishMax: 2, wishMin: 1 } });
+  const r = await ok(db, 'PATCH', `/api/admin/events/${e.id}/settings`, { token, body: { wishMax: 3, wishMin: 3 } });
+  assert.equal(r.sentBack, 1);
+  assert.equal(r.members.filter((m) => m.submitted).length, 1);
+  await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  await fail(db, 'PATCH', `/api/admin/events/${e.id}/settings`, 409, { token, body: { wishMax: 3, wishMin: 2 } });
+});
+
+test('redraw gives new recipients, closes envelopes, and avoids repeats', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 4);
+  const d1 = await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  await ok(db, 'POST', '/api/me/envelope', { token: tokens[0] });
+  for (let i = 0; i < 20; i++) {
+    const prev = (await ok(db, 'GET', `/api/admin/events/${e.id}`, { token })).members.map((m) => m.target);
+    const d = await ok(db, 'POST', `/api/admin/events/${e.id}/redraw`, { token });
+    d.members.forEach((m, k) => { assert.notEqual(m.target, m.id); assert.notEqual(m.target, prev[k]); assert.equal(m.opened, false); });
+  }
+  const me = await ok(db, 'GET', '/api/me', { token: tokens[0] });
+  assert.equal(me.recipient, null);
+  assert.equal(me.me.notices.length, 1);
+  assert.equal(d1.redraws, 0);
+});
+
+test('two people: redraw still works (only one possible result)', async () => {
+  const { db } = setup();
+  const { token, e } = await fullEvent(db, 2);
+  await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  const d = await ok(db, 'POST', `/api/admin/events/${e.id}/redraw`, { token });
+  d.members.forEach((m) => assert.notEqual(m.target, m.id));
+});
+
+test('removing people is blocked after the draw; registration closes at the draw', async () => {
+  const { db } = setup();
+  const { token, e, members } = await fullEvent(db, 3);
+  await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  await fail(db, 'DELETE', `/api/admin/events/${e.id}/members/${members[0].id}`, 409, { token });
+  await fail(db, 'POST', `/api/join/${e.code}/register`, 409, { body: { name: 'Late', passcode: '1234' } });
+});
+
+test('removing a participant deletes their session', async () => {
+  const { db } = setup();
+  const { token, e, tokens, members } = await fullEvent(db, 3);
+  await ok(db, 'DELETE', `/api/admin/events/${e.id}/members/${members[0].id}`, { token });
+  await fail(db, 'GET', '/api/me', 401, { token: tokens[0] });
+});
+
+test('forgot passcode: needs admin approval and the requester token', async () => {
+  const { db } = setup();
+  const { token, e, members } = await fullEvent(db, 3);
+  const { resetToken } = await ok(db, 'POST', `/api/join/${e.code}/forgot`, { body: { name: 'P1' } });
+  const stranger = await ok(db, 'POST', `/api/join/${e.code}/forgot`, { body: { name: 'Nobody' } });
+  assert.ok(stranger.resetToken); // same reply for unknown names
+  await fail(db, 'POST', `/api/join/${e.code}/forgot/complete`, 403, { body: { name: 'P1', resetToken, passcode: '9999' } });
+  assert.equal((await ok(db, 'POST', `/api/join/${e.code}/forgot/status`, { body: { name: 'P1', resetToken } })).state, 'waiting');
+  await ok(db, 'POST', `/api/admin/events/${e.id}/members/${members[0].id}/reset`, { token, body: { approve: true } });
+  await fail(db, 'POST', `/api/join/${e.code}/forgot/complete`, 403, { body: { name: 'P1', resetToken: 'x'.repeat(32), passcode: '9999' } });
+  assert.equal((await ok(db, 'POST', `/api/join/${e.code}/forgot/status`, { body: { name: 'P1', resetToken } })).state, 'approved');
+  await ok(db, 'POST', `/api/join/${e.code}/forgot/complete`, { body: { name: 'P1', resetToken, passcode: '9999' } });
+  await fail(db, 'POST', `/api/join/${e.code}/login`, 401, { body: { name: 'P1', passcode: '1234' } });
+  await ok(db, 'POST', `/api/join/${e.code}/login`, { body: { name: 'P1', passcode: '9999' } });
+  await fail(db, 'POST', `/api/join/${e.code}/forgot/complete`, 403, { body: { name: 'P1', resetToken, passcode: '5555' } });
+});
+
+test('end event closes accounts; the link then says the event ended', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 3);
+  await fail(db, 'POST', `/api/admin/events/${e.id}/end`, 409, { token });
+  await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  await ok(db, 'POST', `/api/admin/events/${e.id}/end`, { token });
+  await fail(db, 'GET', '/api/me', 401, { token: tokens[0] });
+  const r = await fail(db, 'POST', `/api/join/${e.code}/login`, 410, { body: { name: 'P1', passcode: '1234' } });
+  assert.equal(r.state, 'ended');
+  await fail(db, 'POST', `/api/admin/events/${e.id}/redraw`, 409, { token });
+});
+
+test('delete keeps data for 3 days with undo, then removes it for good', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 3);
+  await ok(db, 'DELETE', `/api/admin/events/${e.id}`, { token });
+  let list = await ok(db, 'GET', '/api/admin/events', { token });
+  assert.equal(list.events.length, 0);
+  assert.equal(list.trash.length, 1);
+  const r = await fail(db, 'GET', `/api/join/${e.code}`, 410);
+  assert.equal(r.state, 'removed');
+  await fail(db, 'GET', '/api/me', 401, { token: tokens[0] });
+  await ok(db, 'POST', `/api/admin/events/${e.id}/undo`, { token });
+  assert.equal((await ok(db, 'GET', '/api/admin/events', { token })).events.length, 1);
+  await ok(db, 'POST', '/api/admin/events/' + e.id + '/undo', { token }).catch(() => {});
+  await ok(db, 'DELETE', `/api/admin/events/${e.id}`, { token });
+  clock += 3 * 864e5 + 1000;
+  const { token: t2 } = await ok(db, 'POST', '/api/admin/login', { body: { email: 'boss@pgh.test', password: 'correct horse' } });
+  list = await ok(db, 'GET', '/api/admin/events', { token: t2 });
+  assert.equal(list.trash.length, 0);
+  assert.equal(db.events.length, 0);
+});
+
+test('participant logins on one event cannot be used on another', async () => {
+  const { db } = setup();
+  const { token, e } = await adminAndEvent(db);
+  const e2 = await ok(db, 'POST', '/api/admin/events', { token, body: { name: 'Other', max: 5, budget: 50, wishMax: 2, wishMin: 1 } });
+  await join(db, e.code, 'Mei Ling');
+  await fail(db, 'POST', `/api/join/${e2.code}/login`, 401, { body: { name: 'Mei Ling', passcode: '1234' } });
+});
+
+test('names are treated as text (no markup is interpreted by the API)', async () => {
+  const { db } = setup();
+  const { token, e } = await adminAndEvent(db);
+  await join(db, e.code, '<img src=x onerror=alert(1)>');
+  const v = await ok(db, 'GET', `/api/admin/events/${e.id}`, { token });
+  assert.equal(v.members[0].name, '<img src=x onerror=alert(1)>'); // stored as-is; the UI escapes it
+});
+
+test('first-time admin setup: create once, then log in with it (no server secrets)', async () => {
+  const db = freshDb();
+  const noEnv = (method, path, body, token) => handle(db, { method, path, body, token, env: {}, now: clock });
+  assert.equal((await noEnv('GET', '/api/admin/status')).json.configured, false);
+  assert.equal((await noEnv('POST', '/api/admin/login', { email: 'a@b.co', password: 'whatever1' })).status, 503);
+  assert.equal((await noEnv('POST', '/api/admin/setup', { email: 'nope', password: 'longenough' })).status, 400);
+  assert.equal((await noEnv('POST', '/api/admin/setup', { email: 'boss@pgh.test', password: 'short' })).status, 400);
+  const made = await noEnv('POST', '/api/admin/setup', { email: 'Boss@PGH.test', password: 'a good password' });
+  assert.equal(made.status, 200);
+  assert.equal((await noEnv('GET', '/api/admin/events', null, made.json.token)).status, 200);
+  assert.equal((await noEnv('GET', '/api/admin/status')).json.configured, true);
+  assert.equal((await noEnv('POST', '/api/admin/setup', { email: 'x@y.zz', password: 'another password' })).status, 409);
+  assert.ok(!JSON.stringify(db).includes('a good password'));
+  assert.equal((await noEnv('POST', '/api/admin/login', { email: 'boss@pgh.test', password: 'wrong password' })).status, 401);
+  assert.equal((await noEnv('POST', '/api/admin/login', { email: 'BOSS@pgh.test', password: 'a good password' })).status, 200);
+});

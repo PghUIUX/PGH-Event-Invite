@@ -1,0 +1,294 @@
+import { api, exportJson, importJson, eraseAll } from './api.js';
+import { esc, rm, rmShort, pad, ini, timeOf, plural, opts, val, ICON, get, set, paint } from './util.js';
+
+const KEY = 'gx-admin';
+const AUTO_REFRESH_MS = 45000;
+const tok = () => get(KEY);
+
+let root = null;
+let S = null;
+let timer = null;
+
+export function start(el, parts) {
+  root = el;
+  S = { view: tok() ? 'loading' : 'login', route: parts, events: [], trash: [], ev: null, tab: 'people', modal: null, err: '', note: '', info: '', synced: null, busy: false, setup: false, eraseAsk: false };
+  clearInterval(timer);
+  timer = setInterval(() => { if (tok() && !S.modal && !S.busy && !document.hidden) load(true); }, AUTO_REFRESH_MS);
+  if (tok()) load(); else status();
+}
+export function external() { if (S && tok() && !S.modal && !S.busy && S.view !== 'login') load(true); }
+async function status() {
+  try { S.setup = !(await api('/api/admin/status')).configured; } catch (e) { S.err = e.message; }
+  draw();
+}
+export function stop() { clearInterval(timer); root = null; S = null; }
+
+/* ---------- data ---------- */
+async function load(quiet) {
+  if (!S) return;
+  try {
+    if (S.route[0] === 'event') { S.ev = await api(`/api/admin/events/${S.route[1]}`, { token: tok() }); S.view = 'event'; }
+    else { const r = await api('/api/admin/events', { token: tok() }); S.events = r.events; S.trash = r.trash; S.view = 'list'; }
+    S.synced = Date.now();
+    if (!quiet) S.err = '';
+  } catch (e) { fail(e, quiet); }
+  draw();
+}
+function fail(e, quiet) {
+  if (e.status === 401) { set(KEY, null); S.view = 'login'; S.err = quiet ? '' : e.message; return; }
+  if (e.status === 404 && S.route[0] === 'event') { location.hash = '#/admin'; return; }
+  if (!quiet) S.err = e.message;
+}
+async function run(fn, { keepModal = false } = {}) {
+  S.busy = true; S.err = ''; S.note = ''; S.msg = '';
+  try { await fn(); if (!keepModal) S.modal = null; }
+  catch (e) { fail(e); if (S.modal) S.modal.err = e.message; }
+  S.busy = false;
+  draw();
+}
+const post = (path, body) => api(path, { method: 'POST', body, token: tok() });
+const evPath = (s = '') => `/api/admin/events/${S.ev.id}${s}`;
+
+/* ---------- actions ---------- */
+export async function act(name, el) {
+  if (!S) return;
+  const d = el.dataset;
+  switch (name) {
+    case 'login': return run(async () => {
+      const r = await api('/api/admin/login', { method: 'POST', body: { email: val('email'), password: val('password') } });
+      set(KEY, r.token); S.view = 'loading'; await load();
+    }, { keepModal: true });
+    case 'setup': return run(async () => {
+      if (val('sPass') !== val('sPass2')) throw new Error('The two passwords do not match.');
+      const r = await api('/api/admin/setup', { method: 'POST', body: { email: val('sEmail'), password: val('sPass') } });
+      set(KEY, r.token); S.view = 'loading'; S.setup = false; await load();
+    }, { keepModal: true });
+    case 'export': return download();
+    case 'import-pick': return document.getElementById('importFile')?.click();
+    case 'erase-ask': S.eraseAsk = true; return draw();
+    case 'erase-cancel': S.eraseAsk = false; return draw();
+    case 'erase': eraseAll(); set(KEY, null); S.eraseAsk = false; S.setup = true; S.info = 'All data was erased. Create a new admin account.'; S.view = 'login'; S.err = ''; return draw();
+    case 'logout': try { await post('/api/admin/logout'); } catch { /* already out */ } set(KEY, null); location.hash = '#/admin'; S.view = 'login'; return draw();
+    case 'refresh': return load();
+    case 'open': location.hash = `#/admin/event/${d.id}`; return;
+    case 'back': location.hash = '#/admin'; return;
+    case 'tab': S.tab = d.tab; return draw();
+    case 'modal': S.modal = { type: d.type, id: d.id ? Number(d.id) : null, err: '' }; return draw();
+    case 'close-modal': case 'escape': if (S.modal) { S.modal = null; draw(); } return;
+    case 'create': return run(async () => {
+      const e = await post('/api/admin/events', { name: val('cName'), desc: val('cDesc'), max: val('cMax'), budget: val('cBud'), wishMax: val('cWish'), wishMin: val('cMin') });
+      location.hash = `#/admin/event/${e.id}`;
+    }, { keepModal: true });
+    case 'approve': return run(async () => { S.ev = await post(evPath(`/members/${d.id}/approve`)); });
+    case 'reject': return run(async () => { S.ev = await post(evPath(`/members/${d.id}/reject`)); });
+    case 'reset-ok': return run(async () => { S.ev = await post(evPath(`/members/${d.id}/reset`), { approve: true }); });
+    case 'reset-no': return run(async () => { S.ev = await post(evPath(`/members/${d.id}/reset`), { approve: false }); });
+    case 'remove': return run(async () => { S.ev = await api(evPath(`/members/${S.modal.id}`), { method: 'DELETE', token: tok() }); });
+    case 'save-wish': return run(async () => {
+      const r = await api(evPath('/settings'), { method: 'PATCH', body: { wishMax: val('wMax'), wishMin: val('wMin') }, token: tok() });
+      S.ev = r;
+      S.note = 'Saved ✓' + (r.sentBack ? ` · ${plural(r.sentBack, 'participant')} need to add more gifts and save again.` : '');
+    });
+    case 'toggle-lock': return run(async () => { S.ev = await post(evPath('/lock'), { locked: !S.ev.wishLocked }); });
+    case 'draw': return run(async () => { S.ev = await post(evPath('/draw')); });
+    case 'redraw': return run(async () => { S.ev = await post(evPath('/redraw')); });
+    case 'end': return run(async () => { S.ev = await post(evPath('/end')); });
+    case 'delete': return run(async () => { await api(evPath(), { method: 'DELETE', token: tok() }); location.hash = '#/admin'; });
+    case 'undo': return run(async () => { await post(`/api/admin/events/${d.id}/undo`); await load(true); });
+    case 'copy': return copyLink(el);
+  }
+}
+function download() {
+  const blob = new Blob([exportJson()], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `gift-exchange-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  S.msg = 'Backup downloaded. Keep the file private.'; draw();
+}
+export async function change(e) {
+  const t = e.target;
+  if (t.id === 'importFile' && t.files && t.files[0]) {
+    try {
+      importJson(await t.files[0].text());
+      set(KEY, null); S.view = 'login'; S.setup = false; S.err = ''; S.info = 'Backup imported. Log in with the admin account from that backup.';
+      location.hash = '#/admin';
+    } catch (err) { S.err = err.message; }
+    t.value = ''; return draw();
+  }
+  if (t.id === 'wMax' || t.id === 'cWish') {
+    const mn = document.getElementById(t.id === 'wMax' ? 'wMin' : 'cMin');
+    mn.innerHTML = opts(Number(t.value), Math.min(Number(mn.value) || 1, Number(t.value)));
+  }
+}
+function copyLink(btn) {
+  const url = inviteUrl(S.ev);
+  const done = () => { btn.textContent = 'Copied ✓'; setTimeout(() => { btn.textContent = 'Copy link'; }, 1600); };
+  const fallback = () => {
+    const r = document.createRange(); r.selectNodeContents(document.getElementById('linkText'));
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); btn.textContent = 'Press Ctrl+C';
+  };
+  try { navigator.clipboard.writeText(url).then(done, fallback); } catch { fallback(); }
+}
+const inviteUrl = (e) => `${location.origin}${location.pathname}#/join/${e.code}`;
+
+/* ---------- views ---------- */
+function draw() {
+  if (!root || !S) return;
+  const body = S.view === 'login' ? loginView() : S.view === 'loading' ? '<div class="loading">Loading…</div>' : (shell(S.view === 'event' ? eventView() : listView()));
+  paint(root, body + (S.modal ? modalView() : ''), !!(S.err || (S.modal && S.modal.err)));
+}
+function shell(inner) {
+  return `<header class="top"><div class="brand"><b>PGH 收金哥</b><small>Admin console</small></div>
+    <div class="row"><small>${S.synced ? 'Updated ' + timeOf(S.synced) : ''}</small><button class="sm" data-act="refresh" aria-label="Refresh">↻ Refresh</button><button class="sm" data-act="logout">Log out</button></div></header>
+    ${S.err ? `<div class="banner bad" role="alert">${esc(S.err)}</div>` : ''}${S.msg ? `<div class="banner ok" role="status">${esc(S.msg)}</div>` : ''}${inner}`;
+}
+function loginView() {
+  const info = S.info ? `<div class="banner ok" role="status">${esc(S.info)}</div>` : '';
+  const restore = '<p class="center" style="margin-top:12px"><button class="sm" data-act="import-pick">Restore from a backup file…</button><input id="importFile" type="file" accept="application/json,.json" hidden></p>';
+  if (S.setup) return `<div class="phone" style="min-height:0"><div class="brand"><b>PGH 收金哥</b></div>
+    <h2 class="center">Create the admin account</h2>
+    <p class="muted center"><small>First time here. Choose the email and password you will use to manage events.</small></p>${info}
+    <form data-act="setup" autocomplete="on">
+      <label for="sEmail">Email</label><input id="sEmail" type="email" autocomplete="username" required>
+      <label for="sPass">Password (8 or more characters)</label><input id="sPass" type="password" autocomplete="new-password" minlength="8" required>
+      <label for="sPass2">Confirm password</label><input id="sPass2" type="password" autocomplete="new-password" minlength="8" required>
+      <div class="err" role="alert">${esc(S.err)}</div>
+      <button class="primary block" type="submit" ${S.busy ? 'disabled' : ''}>Create account</button>
+    </form>
+    <p class="note" style="margin-top:12px">Everything is saved in <b>this browser</b> only. Use "Export data" to keep a backup file.</p>${restore}</div>`;
+  return `<div class="phone" style="min-height:0"><div class="brand"><b>PGH 收金哥</b></div>
+    <h2 class="center">Admin login</h2>${info}
+    <form data-act="login" autocomplete="on">
+      <label for="email">Email</label><input id="email" type="email" autocomplete="username" required>
+      <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required>
+      <div class="err" role="alert">${esc(S.err)}</div>
+      <button class="primary block" type="submit" ${S.busy ? 'disabled' : ''}>Log in</button>
+    </form>${restore}
+    ${S.eraseAsk
+      ? '<div class="note" style="margin-top:12px"><b>Forgot the password?</b> It cannot be recovered. You can erase everything and start again. All events, participants and wishlists in this browser will be deleted.<div class="row" style="margin-top:8px"><button class="danger solid sm" data-act="erase">Erase everything</button><button class="sm" data-act="erase-cancel">Cancel</button></div></div>'
+      : '<p class="center"><button class="sm" data-act="erase-ask" style="border:0;background:none;color:var(--muted);text-decoration:underline">Forgot password?</button></p>'}</div>`;
+}
+
+function listView() {
+  const cards = S.events.map((e) => `
+    <div class="card ev" style="margin:0" role="button" tabindex="0" aria-label="Open ${esc(e.name)}" data-act="open" data-id="${e.id}">
+      <div class="row"><h3 class="grow">${esc(e.name)}</h3><span class="pill ${e.ended ? '' : e.drawn ? 'ok' : 'wait'}">${e.ended ? 'Ended' : e.drawn ? 'Drawn' : 'Collecting'}</span></div>
+      <p class="muted" style="margin-bottom:12px">${esc(e.desc || 'No description')}</p>
+      <div class="row" style="gap:18px;margin-bottom:12px">
+        <div><b>${e.approved}/${e.max}</b><br><small>Approved</small></div>
+        <div><b>${e.saved}/${e.approved}</b><br><small>Saved</small></div>
+        <div><b>${rmShort(e.budget)}</b><br><small>Budget</small></div></div>
+      <div class="row" style="justify-content:space-between;min-height:30px">${e.pending ? `<span class="pill bad">${e.pending} waiting for approval</span>` : '<span></span>'}<span class="chev" aria-hidden="true">${ICON.chev}</span></div>
+    </div>`).join('');
+  const trash = S.trash.length ? `<h2 style="margin-top:26px">Recently deleted</h2>
+    <p class="muted">Deleted events and their participant accounts are removed for good after 3 days. Undo brings everything back.</p>
+    <div class="card"><div class="list">${S.trash.map((t) => `<div><div class="grow"><b>${esc(t.name)}</b><br><small>${plural(t.members, 'participant account')} disabled · removed for good in <b>${left(t.purgeAt)}</b></small></div><button class="primary sm" data-act="undo" data-id="${t.id}">Undo delete</button></div>`).join('')}</div></div>` : '';
+  return `<div class="row" style="margin-bottom:12px"><h1 class="grow" style="margin:0">Events &amp; projects</h1><button class="primary" data-act="modal" data-type="create">+ New event</button></div>
+    <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(290px,1fr))">${cards}</div>
+    ${S.events.length ? '' : '<div class="card center"><p class="muted">No events yet. Create one to get an invitation link.</p></div>'}${trash}
+    <div class="card tight" style="margin-top:18px"><div class="row"><div class="grow"><b>Backup</b><br><small>Everything is saved in this browser only. Download a copy now and then.</small></div>
+      <button class="sm" data-act="export">Export data</button><button class="sm" data-act="import-pick">Import…</button><input id="importFile" type="file" accept="application/json,.json" hidden></div></div>`;
+}
+function left(purgeAt) {
+  const ms = Math.max(0, purgeAt - Date.now());
+  return `${Math.floor(ms / 864e5)}d ${Math.floor((ms % 864e5) / 36e5)}h`;
+}
+
+function eventView() {
+  const e = S.ev;
+  const approved = e.members.filter((m) => m.status === 'approved').sort((a, b) => a.no - b.no);
+  const pending = e.members.filter((m) => m.status === 'pending');
+  const resets = e.members.filter((m) => m.reset === 'requested');
+  const saved = approved.filter((m) => m.submitted).length;
+  const full = approved.length >= e.max, allSaved = approved.length > 0 && saved === approved.length, canDraw = approved.length >= 2 && !e.drawn;
+  const byId = (id) => e.members.find((m) => m.id === id);
+  const steps = [[`Participants approved (${approved.length}/${e.max})`, approved.length >= 2], [`Wishlists saved (${saved}/${approved.length})`, allSaved], ['Draw confirmed', e.drawn]];
+  const opened = approved.filter((m) => m.opened).length;
+
+  const people = approved.length ? `<div class="scroll tall"><table><tr><th>No.</th><th>Name</th><th>Wishlist</th><th>Status</th><th></th></tr>${approved.map((m) => `<tr>
+      <td class="num">${pad(m.no)}</td><td><b>${esc(m.name)}</b></td><td>${m.wishCount}/${e.wishMax}</td>
+      <td>${m.submitted ? '<span class="pill ok">Saved</span>' : '<span class="pill">Not saved</span>'}</td>
+      <td><button class="danger sm" style="padding:6px 8px;line-height:0" aria-label="Remove ${esc(m.name)}" ${e.drawn ? 'disabled title="The draw is done, so people cannot be removed"' : 'title="Remove participant"'} data-act="modal" data-type="remove" data-id="${m.id}">${ICON.bin}</button></td></tr>`).join('')}</table></div>` : '<p class="muted">Approve people to build the list.</p>';
+  const approvals = pending.length ? `<div class="list">${pending.map((m) => `<div><span class="avatar">${esc(ini(m.name))}</span><b class="grow">${esc(m.name)}</b>
+      <button class="green sm" ${full || e.drawn ? 'disabled' : ''} data-act="approve" data-id="${m.id}">Approve</button><button class="danger sm" data-act="reject" data-id="${m.id}">Reject</button></div>`).join('')}</div>${full ? '<small>Event is full. Reject someone to approve more.</small>' : ''}` : '<p class="muted">No one is waiting. New registrations appear here after you refresh.</p>';
+  const resetList = resets.length ? `<div class="list">${resets.map((m) => `<div><span class="avatar">${esc(ini(m.name))}</span><div class="grow"><b>${esc(m.name)}</b><br><small>Forgot passcode</small></div>
+      <button class="green sm" data-act="reset-ok" data-id="${m.id}">Approve reset</button><button class="danger sm" data-act="reset-no" data-id="${m.id}">Decline</button></div>`).join('')}</div><small>After you approve, the participant sets a new 4-digit passcode themselves. You never see it.</small>` : '<p class="muted">No requests. When a participant forgets their passcode, the request appears here.</p>';
+
+  const pairs = e.drawn ? `<div class="card"><div class="row"><h3 class="grow">Who gives to whom</h3><span class="pill">Admin only</span></div>
+    <div class="scroll"><table><tr><th>Giver</th><th>Gives to</th><th>Their wishlist</th><th>Envelope</th></tr>${approved.map((m) => { const t = byId(m.target); return `<tr>
+      <td><span class="num">${pad(m.no)}</span> <b>${esc(m.name)}</b></td>
+      <td>${t ? `<span class="num">${pad(t.no)}</span> <b>${esc(t.name)}</b>` : '—'}</td><td>${t ? `${t.wishCount}/${e.wishMax}` : '—'}</td>
+      <td>${m.opened ? '<span class="pill ok">Opened</span>' : '<span class="pill wait">Not yet</span>'}</td></tr>`; }).join('')}</table></div>
+    <small>Do not share this list. Participants never see who is gifting to them.</small></div>` : '';
+
+  const drawBox = e.drawn
+    ? `<p class="note g" style="margin-top:10px"><b>Draw done · #${esc(e.sealCode)}</b><br>Only you see who gives to whom.${e.redraws ? ` Redrawn ${e.redraws}×.` : ''}</p>
+       <div class="row" style="margin-top:10px"><small class="grow">Envelopes opened</small><b>${opened}/${approved.length}</b></div>
+       <div class="bar" style="margin-top:6px"><i style="width:${approved.length ? Math.round(opened / approved.length * 100) : 0}%"></i></div>
+       ${e.ended ? '<p class="note" style="margin-top:12px">Event ended. All participant accounts are closed.</p>' : `<div class="row" style="margin-top:12px"><button class="sm warm" data-act="modal" data-type="redraw">↻ Redraw…</button><button class="sm danger" data-act="modal" data-type="end">End event…</button></div>
+       <small>Redraw gives everyone a new recipient. Ending closes every participant account for good.</small>`}`
+    : `<button class="primary block" style="margin-top:10px" ${canDraw ? '' : 'disabled'} data-act="modal" data-type="draw">Confirm &amp; start draw</button>
+       <small>${canDraw ? (allSaved ? 'Everyone has saved a wishlist. ' : `${approved.length - saved} not saved yet. You can still start, they can save after the draw. `) + 'Only you will see who gives to whom.' : 'Needs at least 2 approved participants.'}${pending.length ? ` ${pending.length} waiting for approval will not be in the draw.` : ''}</small>`;
+
+  return `<div class="row" style="margin-bottom:14px"><button class="sm" data-act="back">← All events</button><h1 class="grow" style="margin:0">${esc(e.name)}</h1>
+      <span class="pill ${e.ended ? '' : e.drawn ? 'ok' : 'wait'}">${e.ended ? 'Ended' : e.drawn ? 'Drawn' : 'Collecting wishlists'}</span></div>
+    <div class="cards" style="margin-bottom:12px">
+      <div class="stat"><b>${approved.length}/${e.max}</b>Approved</div>
+      <div class="stat ${pending.length ? 'alert' : ''}"><b>${pending.length}</b>${pending.length ? 'Waiting for approval' : 'Pending'}</div>
+      <div class="stat"><b>${saved}/${approved.length}</b>Saved</div><div class="stat"><b>${rmShort(e.budget)}</b>Budget each</div></div>
+    <div class="grid2"><div>
+      <div class="card tight"><div class="row" style="margin-bottom:8px"><b class="grow" style="font-size:14px">Invitation link</b><small>${e.max - e.members.length > 0 ? plural(e.max - e.members.length, 'spot') + ' open' : 'Event is full'}</small></div>
+        <div class="link"><code id="linkText">${esc(inviteUrl(e))}</code><button class="primary sm" data-act="copy">Copy link</button></div>
+        <small style="display:block;margin-top:6px">Saved in this browser only. People join by opening this link in this same browser.</small></div>
+      ${pairs}
+      <div class="card">
+        <div class="tabs" role="tablist">
+          <button class="${S.tab === 'people' ? 'on' : ''}" data-act="tab" data-tab="people">Participants<span class="cnt">${approved.length}</span></button>
+          <button class="${S.tab === 'approve' ? 'on' : ''}" data-act="tab" data-tab="approve">Approvals${pending.length ? `<span class="tabn">${pending.length}</span>` : ''}</button>
+          <button class="${S.tab === 'reset' ? 'on' : ''}" data-act="tab" data-tab="reset">Passcode resets${resets.length ? `<span class="tabn">${resets.length}</span>` : ''}</button>
+        </div>
+        ${S.tab === 'approve' ? approvals : S.tab === 'reset' ? resetList : people}</div>
+    </div><div>
+      <div class="card tight"><h3 style="margin:0 0 2px;font-size:15px">Wishlist</h3>
+        <div class="row" style="align-items:flex-end"><div class="grow"><label for="wMax" style="margin-top:4px">Max gifts</label><select id="wMax" ${e.drawn ? 'disabled' : ''}>${opts(10, e.wishMax)}</select></div>
+          <div class="grow"><label for="wMin" style="margin-top:4px">Min to save</label><select id="wMin" ${e.drawn ? 'disabled' : ''}>${opts(e.wishMax, e.wishMin)}</select></div>
+          <button class="primary sm" style="margin-bottom:3px" ${e.drawn ? 'disabled' : ''} data-act="save-wish">Save</button></div>
+        <div class="${S.note ? '' : 'err'}" style="margin:4px 0 0;min-height:0;color:var(--green);font-size:13px">${esc(S.note)}</div>
+        <small>${e.drawn ? 'Limits are locked after the draw.' : 'Raising the minimum sends people with fewer gifts back to "Not saved".'}</small>
+        <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px"><div class="row"><div class="grow"><b>Editing</b> <span class="pill ${e.wishLocked ? 'bad' : 'ok'}">${e.wishLocked ? 'Closed' : 'Open'}</span><br>
+          <small>${e.wishLocked ? 'Nobody can add, edit or save a wishlist until you reopen.' : 'After the draw, each save sends an update to the person gifting to them.'}</small></div>
+          <button class="sm ${e.wishLocked ? '' : 'danger'}" ${e.ended ? 'disabled' : ''} data-act="toggle-lock">${e.wishLocked ? 'Reopen' : 'Close editing'}</button></div></div></div>
+      <div class="card"><h3 style="margin-bottom:0">Draw</h3>
+        ${steps.map(([t, d]) => `<div class="check ${d ? 'done' : ''}"><span class="dot">${d ? '✓' : ''}</span><div><b>${t}</b></div></div>`).join('')}
+        ${drawBox}</div>
+    </div></div>
+    <div class="row" style="justify-content:flex-end;margin-top:18px"><small>You can undo a delete within 3 days.</small><button class="danger solid" data-act="modal" data-type="delete">Delete event…</button></div>`;
+}
+
+function modalView() {
+  const m = S.modal, e = S.ev;
+  const box = (title, inner, actions) => `<div class="overlay" data-act="close-modal" data-self><div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2>${inner}
+    <div class="err" role="alert">${esc(m.err || '')}</div><div class="row" style="margin-top:8px">${actions}<button data-act="close-modal">Cancel</button></div></div></div>`;
+  if (m.type === 'create') return box('Create an event', `
+    <form data-act="create" id="createForm">
+    <p class="muted">Set the size and budget first. You get an invitation link as soon as it is created.</p>
+    <label for="cName">Event or project name *</label><input id="cName" maxlength="80" placeholder="e.g. Year-End Gift Exchange 2026" required>
+    <label for="cDesc">Short description</label><input id="cDesc" maxlength="120" placeholder="e.g. All HQ staff">
+    <div class="row" style="align-items:flex-start"><div class="grow"><label for="cMax">Number of participants *</label><input id="cMax" type="number" min="2" max="200" value="10"></div>
+      <div class="grow"><label for="cBud">Gift budget (RM) *</label><input id="cBud" type="number" min="1" step="1" value="100"></div></div>
+    <div class="row" style="align-items:flex-start"><div class="grow"><label for="cWish">Maximum gifts *</label><select id="cWish">${opts(10, 3)}</select></div>
+      <div class="grow"><label for="cMin">Minimum gifts to save *</label><select id="cMin">${opts(3, 2)}</select></div></div>
+    <small>Example: max 3 and min 2 lets a participant save with 2 gifts and still add a 3rd later. You can change both until the draw.</small>
+    </form>`, '<button class="primary" data-act="create">Create &amp; get invitation link</button>');
+  if (m.type === 'delete') return box(`Delete “${e.name}”?`, `<p>This will remove:</p><ul class="muted"><li>${plural(e.members.length, 'participant account')} and their passcodes</li><li>All wishlists${e.drawn ? ' and the draw results' : ''}</li><li>The invitation link</li></ul>
+    <p class="note g">You have 3 days to undo. After that it is deleted permanently.</p>`, '<button class="danger solid" data-act="delete">Delete event</button>');
+  if (m.type === 'remove') { const p = e.members.find((x) => x.id === m.id); return box(`Remove ${p ? p.name : 'participant'}?`, `<p class="muted">Their account, passcode and wishlist${p && p.submitted ? ' (already saved)' : ''} are deleted and they can no longer log in. Their spot opens up again.</p>`, '<button class="danger" data-act="remove">Remove participant</button>'); }
+  if (m.type === 'draw') { const a = e.members.filter((x) => x.status === 'approved'); const ns = a.filter((x) => !x.submitted).length;
+    return box('Start the draw?', `<ul class="muted"><li>${a.length} participants get a random recipient. Nobody draws themselves.</li><li>Only you can see who gives to whom. Participants see only their own recipient.</li><li>The participant list locks. Wishlists stay open until you close editing.</li><li>When someone saves after the draw, the person gifting to them gets an update.</li>${ns ? `<li>${ns} have not saved a wishlist yet. They can save after the draw.</li>` : ''}</ul>`, '<button class="primary" data-act="draw">Start draw</button>'); }
+  if (m.type === 'redraw') { const n = e.members.filter((x) => x.status === 'approved').length;
+    return box('Redraw all names?', `<ul class="muted"><li>All ${n} participants get a new random recipient. Nobody gets themselves${n > 2 ? ' or the same person as before' : ''}.</li>${n <= 2 ? '<li>With only 2 people there is just one possible result, so it stays the same.</li>' : ''}<li>Every envelope closes again. Participants open it to see their new recipient.</li><li>Old wishlist updates are cleared. Saved wishlists stay.</li></ul>`, '<button class="primary" data-act="redraw">Redraw</button>'); }
+  if (m.type === 'end') return box(`End “${e.name}”?`, `<p class="muted">Participant accounts are one-time and only work for this event. Ending it closes all ${e.members.filter((x) => x.status === 'approved').length} accounts, and nobody can log in again. This cannot be undone.</p>`, '<button class="danger solid" data-act="end">End event</button>');
+  return '';
+}

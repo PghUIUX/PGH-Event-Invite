@@ -1,0 +1,12 @@
+{
+  "name": "pgh-event-invite",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Gift exchange (secret santa) for teams and projects. A static website: no server, data saved as JSON in the browser.",
+  "scripts": {
+    "start": "node tools/serve.js",
+    "test": "node --test test/"
+  },
+  "engines": { "node": ">=20" }
+}

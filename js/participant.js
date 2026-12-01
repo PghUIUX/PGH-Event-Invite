@@ -1,0 +1,233 @@
+import { api } from './api.js';
+import { esc, rm, medal, plural, val, get, set, paint } from './util.js';
+
+const POLL_MS = 20000;
+
+let root = null;
+let S = null;
+let timer = null;
+let code = '';
+const tokKey = () => `gx-p-${code}`;
+const rstKey = () => `gx-r-${code}`;
+const tok = () => get(tokKey());
+
+export function start(el, c) {
+  root = el; code = c;
+  S = { view: 'loading', info: null, me: null, recipient: null, tab: 'login', draft: [], editing: false, reveal: 'idle', err: '', busy: false, flash: '', forgot: null, state: '' };
+  clearInterval(timer);
+  timer = setInterval(poll, POLL_MS);
+  boot();
+}
+export function stop() { clearInterval(timer); root = null; S = null; }
+export function external() { poll(); }
+
+/* ---------- loading ---------- */
+async function boot() {
+  try {
+    S.info = await api(`/api/join/${code}`);
+  } catch (e) { return ended(e); }
+  if (tok()) return loadMe();
+  const r = safeJson(get(rstKey()));
+  if (r) { S.tab = 'forgot'; S.forgot = r; checkReset(); }
+  S.view = 'auth'; draw();
+}
+function safeJson(s) { try { return s ? JSON.parse(s) : null; } catch { return null; } }
+function ended(e) {
+  if (e.status === 410 || e.status === 404) { S.view = 'gone'; S.state = e.data?.state || (e.status === 404 ? 'invalid' : 'removed'); set(tokKey(), null); return draw(); }
+  S.view = 'auth'; S.err = e.message; draw();
+}
+async function loadMe(quiet) {
+  try {
+    const r = await api('/api/me', { token: tok() });
+    S.me = r.me; S.info = { ...S.info, ...r.event }; S.recipient = r.recipient; S.view = 'me';
+    if (!quiet) S.err = '';
+  } catch (e) {
+    if (e.status === 401) { set(tokKey(), null); S.view = 'auth'; S.err = quiet ? '' : e.message; S.me = null; }
+    else return ended(e);
+  }
+  draw();
+}
+async function poll() {
+  if (S && S.view === 'auth' && S.forgot && S.forgot.state === 'waiting' && !document.hidden) return checkReset();
+  if (!S || S.view !== 'me' || S.editing || S.busy || document.hidden || S.reveal === 'opening') return;
+  const before = JSON.stringify([S.me, S.recipient, S.info]);
+  try {
+    const r = await api('/api/me', { token: tok() });
+    if (JSON.stringify([r.me, r.recipient, { ...S.info, ...r.event }]) !== before) { S.me = r.me; S.recipient = r.recipient; S.info = { ...S.info, ...r.event }; draw(); }
+  } catch (e) { if (e.status === 401 || e.status === 410) ended(e); }
+}
+
+/* ---------- actions ---------- */
+async function run(fn) {
+  S.busy = true; S.err = '';
+  try { await fn(); } catch (e) { if (e.status === 410) return ended(e); S.err = e.message; if (e.status === 401 && S.view === 'me') { set(tokKey(), null); S.view = 'auth'; } }
+  S.busy = false; draw();
+}
+export function act(name, el) {
+  if (!S) return;
+  switch (name) {
+    case 'tab': S.tab = el.dataset.tab; S.err = ''; return draw();
+    case 'register': return run(async () => {
+      const r = await api(`/api/join/${code}/register`, { method: 'POST', body: { name: val('rName'), passcode: val('rPin') } });
+      set(tokKey(), r.token); await loadMe();
+    });
+    case 'login': return run(async () => {
+      const r = await api(`/api/join/${code}/login`, { method: 'POST', body: { name: val('lName'), passcode: val('lPin') } });
+      set(tokKey(), r.token); await loadMe();
+    });
+    case 'forgot': return run(async () => {
+      const name = val('fName').trim();
+      if (!name) throw new Error('Enter your name.');
+      const r = await api(`/api/join/${code}/forgot`, { method: 'POST', body: { name } });
+      S.forgot = { name, resetToken: r.resetToken, state: 'waiting' }; set(rstKey(), JSON.stringify(S.forgot));
+    });
+    case 'forgot-again': S.forgot = null; set(rstKey(), null); S.err = ''; return draw();
+    case 'forgot-check': return checkReset(true);
+    case 'forgot-done': return run(async () => {
+      if (val('nPin') !== val('nPin2')) throw new Error('The two passcodes do not match.');
+      const r = await api(`/api/join/${code}/forgot/complete`, { method: 'POST', body: { name: S.forgot.name, resetToken: S.forgot.resetToken, passcode: val('nPin') } });
+      set(rstKey(), null); S.forgot = null; set(tokKey(), r.token); S.tab = 'login'; await loadMe();
+    });
+    case 'back-login': S.tab = 'login'; S.forgot = null; set(rstKey(), null); S.err = ''; return draw();
+    case 'logout': set(tokKey(), null); S.me = null; S.view = 'auth'; S.tab = 'login'; S.editing = false; S.err = ''; return draw();
+    case 'refresh': return loadMe();
+    case 'edit': if (S.info.wishLocked) return; S.draft = S.me.wish.map((g) => ({ ...g })); S.editing = true; S.flash = ''; S.err = ''; return draw();
+    case 'cancel-edit': S.editing = false; S.draft = []; S.err = ''; return draw();
+    case 'add-gift': return addGift();
+    case 'del-gift': S.draft.splice(Number(el.dataset.i), 1); return draw();
+    case 'save': return run(async () => {
+      const r = await api('/api/me/wishlist', { method: 'PUT', body: { wish: S.draft }, token: tok() });
+      S.me = r.me; S.info = { ...S.info, ...r.event }; S.recipient = r.recipient; S.editing = false; S.draft = [];
+      S.flash = S.info.drawn ? 'Saved. The person gifting to you has been told your wishlist changed.' : '';
+    });
+    case 'open-envelope': return openEnvelope();
+    case 'seen': return run(async () => { const r = await api('/api/me/notices/seen', { method: 'POST', token: tok() }); S.me = r.me; });
+  }
+}
+async function checkReset(manual) {
+  if (!S.forgot) return;
+  try {
+    const r = await api(`/api/join/${code}/forgot/status`, { method: 'POST', body: { name: S.forgot.name, resetToken: S.forgot.resetToken } });
+    S.forgot.state = r.state; set(rstKey(), JSON.stringify(S.forgot));
+  } catch (e) { if (manual) S.err = e.message; }
+  draw();
+}
+function addGift() {
+  const name = val('gName').trim(), price = Number(val('gPrice'));
+  const max = S.info.wishMax;
+  if (S.draft.length >= max) return;
+  if (!name) { S.err = 'Enter a gift name.'; return draw(); }
+  if (!(price > 0)) { S.err = 'Enter an estimated price.'; return draw(); }
+  if (price > S.info.budget) { S.err = `Over the budget of ${rm(S.info.budget)}. Pick something cheaper.`; return draw(); }
+  S.draft.push({ name, price: Math.round(price * 100) / 100 }); S.err = ''; draw();
+  document.getElementById('gName')?.focus();
+}
+async function openEnvelope() {
+  S.busy = true; S.reveal = 'opening'; draw();
+  try {
+    const [r] = await Promise.all([api('/api/me/envelope', { method: 'POST', token: tok() }), new Promise((ok) => setTimeout(ok, 1600))]);
+    S.me = r.me; S.recipient = r.recipient; S.reveal = 'open';
+  } catch (e) { S.reveal = 'idle'; S.err = e.message; }
+  S.busy = false; draw();
+}
+
+/* ---------- views ---------- */
+function draw() {
+  if (!root || !S) return;
+  const inner = S.view === 'loading' ? '<div class="loading">Loading…</div>' : S.view === 'gone' ? goneView() : S.view === 'auth' ? authView() : meView();
+  paint(root, `<div class="phone"><div class="brand"><b>PGH 收金哥</b></div>${inner}</div><p class="foot">PGH Gift Exchange</p>`, !!S.err);
+}
+const head = (sub) => `<div class="center" style="margin-bottom:14px"><h2 style="margin:0">${esc(S.info.name)}</h2><small>Budget ${rm(S.info.budget)} per gift${sub ? ' · ' + sub : ''}</small></div>`;
+const errBox = () => `<div class="err" role="alert">${esc(S.err)}</div>`;
+
+function goneView() {
+  const t = { ended: ['🏁', 'This event has ended', 'Accounts are one-time and only worked for this event, so this one is now closed.'],
+    removed: ['🗑', 'This event was removed', 'The admin deleted this event, so your account for it is disabled. If this was a mistake, ask the admin to undo it.'],
+    invalid: ['🔗', 'This link is not valid', 'Check the invitation link you were sent, or ask the admin for a new one.'] }[S.state] || ['🔗', 'Link not available', 'Ask the admin for help.'];
+  return `<div class="center" style="padding:40px 0"><div class="big">${t[0]}</div><h2 style="margin-top:14px">${t[1]}</h2><p class="muted">${t[2]}</p></div>`;
+}
+
+function authView() {
+  if (S.tab === 'forgot') return forgotView();
+  const reg = S.tab === 'register';
+  return `${head(S.info.registrationOpen === false ? 'registration closed' : '')}
+    <div class="tabs"><button class="${reg ? 'on' : ''}" data-act="tab" data-tab="register">Create account</button><button class="${reg ? '' : 'on'}" data-act="tab" data-tab="login">Log in</button></div>
+    ${reg ? `<form data-act="register"><label for="rName">Your name</label><input id="rName" maxlength="60" autocomplete="off" placeholder="As colleagues know you" required>
+      <label for="rPin">Create 4-digit passcode</label><input id="rPin" class="pin" inputmode="numeric" pattern="\\d{4}" maxlength="4" type="password" placeholder="••••" autocomplete="new-password" required>
+      ${errBox()}<button class="primary block" type="submit" ${S.busy || S.info.registrationOpen === false ? 'disabled' : ''}>Join event</button></form>
+      <p class="note" style="margin-top:12px">You can only join through this invitation link, and the admin must approve you first.<br><b>One-time account:</b> it only works for this event and cannot be used for any other event.</p>`
+    : `<form data-act="login"><label for="lName">Your name</label><input id="lName" autocomplete="username" placeholder="Name you registered with" required>
+      <label for="lPin">4-digit passcode</label><input id="lPin" class="pin" inputmode="numeric" pattern="\\d{4}" maxlength="4" type="password" placeholder="••••" autocomplete="current-password" required>
+      ${errBox()}<button class="primary block" type="submit" ${S.busy ? 'disabled' : ''}>Log in</button></form>
+      <p class="center" style="margin-top:12px"><button class="sm" data-act="tab" data-tab="forgot">Forgot passcode?</button></p>`}`;
+}
+function forgotView() {
+  const back = '<p class="center" style="margin-top:14px"><button class="sm" data-act="back-login">← Back to log in</button></p>';
+  const f = S.forgot;
+  if (!f) return `${head('Forgot passcode')}<p class="muted">Enter your name. The admin approves a reset, then you choose a new 4-digit passcode.</p>
+    <form data-act="forgot"><label for="fName">Your name</label><input id="fName" autocomplete="off" placeholder="Name you registered with" required>${errBox()}
+    <button class="primary block" type="submit" ${S.busy ? 'disabled' : ''}>Request reset</button></form>${back}`;
+  if (f.state === 'approved') return `${head('Forgot passcode')}<div class="note g">Reset approved, ${esc(f.name)}. Choose a new passcode.</div>
+    <form data-act="forgot-done"><label for="nPin">New 4-digit passcode</label><input id="nPin" class="pin" inputmode="numeric" pattern="\\d{4}" maxlength="4" type="password" placeholder="••••" autocomplete="new-password" required>
+    <label for="nPin2">Confirm passcode</label><input id="nPin2" class="pin" inputmode="numeric" pattern="\\d{4}" maxlength="4" type="password" placeholder="••••" autocomplete="new-password" required>${errBox()}
+    <button class="primary block" type="submit" ${S.busy ? 'disabled' : ''}>Save &amp; log in</button></form>`;
+  if (f.state === 'declined') return `${head('Forgot passcode')}<div class="center" style="padding:14px 0"><div class="big">✕</div><h2 style="margin-top:12px">Request declined</h2><p class="muted">The admin did not approve this reset. Please contact the admin directly.</p><button class="primary" data-act="forgot-again">Ask again</button></div>${back}`;
+  return `${head('Forgot passcode')}<div class="center" style="padding:14px 0"><div class="big">⏳</div><h2 style="margin-top:12px">Waiting for the admin</h2><p class="muted">Your reset request was sent. Check again once the admin has approved it.</p>${errBox()}<button class="primary" data-act="forgot-check">Check again</button></div>${back}`;
+}
+
+function meView() {
+  const { me, info } = S;
+  const banner = me.status === 'approved' && info.wishLocked && !info.ended ? '<div class="note" style="margin-bottom:12px">🔒 <b>Wishlist editing is closed.</b> You cannot add, change or save until the admin reopens it.</div>' : '';
+  let b;
+  if (me.status === 'pending') b = pendingView();
+  else if (info.drawn) b = S.editing ? wishView() : resultView();
+  else if (info.wishLocked && !me.submitted) b = closedView();
+  else if (me.submitted && !S.editing) b = waitView();
+  else b = wishView();
+  return banner + b;
+}
+const logoutBtn = '<p class="center" style="margin-top:12px"><button class="sm" data-act="refresh">↻ Refresh</button> <button class="sm" data-act="logout">Log out</button></p>';
+function pendingView() {
+  return `${head('')}<div class="center" style="padding:20px 0"><div class="big">⏳</div><h2 style="margin-top:12px">Waiting for approval</h2><p class="muted">Thanks, ${esc(S.me.name)}. The admin will approve your request. This page updates by itself.</p>
+    ${errBox()}</div>${logoutBtn}`;
+}
+function closedView() {
+  return `${head('Hi ' + esc(S.me.name))}<div class="center" style="padding:20px 0"><div class="big">🔒</div><h2 style="margin-top:12px">Wishlist editing is closed</h2><p class="muted">You did not save a wishlist before it closed. You can add gifts if the admin reopens editing.</p></div>${logoutBtn}`;
+}
+function wishView() {
+  const { info, me } = S, d = S.draft, N = info.wishMax, min = info.wishMin, full = d.length >= N, gs = N > 1 ? 'gifts' : 'gift';
+  return `${head('Hi ' + esc(me.name))}
+    <div class="card flat" style="margin-top:14px;padding:14px"><h3>My wishlist (${d.length}/${N})</h3>
+    <p class="muted"><small>Add at least ${min} and up to ${N} ${gs} you would love. Your Secret Santa will pick from these.</small></p>
+    ${d.map((g, i) => `<div class="gift"><div class="row"><span class="n">${medal(i)}</span><div class="grow"><b>${esc(g.name)}</b><br><small>${rm(g.price)}</small></div><button class="danger sm" data-act="del-gift" data-i="${i}">Remove</button></div></div>`).join('')}
+    ${full ? '' : `<form data-act="add-gift"><label for="gName">Gift name</label><input id="gName" maxlength="80" placeholder="e.g. Coffee tumbler">
+      <label for="gPrice">Price (RM)</label><input id="gPrice" type="number" min="1" step="0.01">${errBox()}<button class="block" type="submit">+ Add gift</button></form>`}
+    ${full && S.err ? errBox() : ''}</div>
+    <button class="primary block" ${d.length >= min && !S.busy ? '' : 'disabled'} data-act="save">Save</button>
+    ${d.length < min ? `<p class="center"><small>Add ${min - d.length} more gift${min - d.length > 1 ? 's' : ''} to save.</small></p>` : ''}
+    ${S.editing ? '<button class="block" style="margin-top:8px" data-act="cancel-edit">Cancel, keep my old wishlist</button>' : ''}
+    <p class="note" style="margin-top:10px">${info.drawn ? 'When you save, the person gifting to you gets an update with your latest wishlist.' : 'You can keep editing until the admin closes wishlist editing.'}</p>${logoutBtn}`;
+}
+function waitView() {
+  const { me, info } = S;
+  return `${head('Hi ' + esc(me.name))}<div class="center" style="padding:6px 0 14px"><div class="big">✓</div><h2 style="margin-top:10px">Wishlist saved</h2>
+    <p class="muted">You can still change it until the admin closes wishlist editing.</p></div>
+    <div class="card flat" style="padding:12px;margin-top:10px"><b>Your wishlist</b>${me.wish.map((g, i) => `<div class="row" style="margin-top:6px"><span>${medal(i)}</span><span class="grow">${esc(g.name)}</span><small>${rm(g.price)}</small></div>`).join('')}</div>
+    ${info.wishLocked ? '' : '<p class="center" style="margin-top:12px"><button class="primary" data-act="edit">Edit my wishlist</button></p>'}${logoutBtn}`;
+}
+function resultView() {
+  const { me, info } = S, t = S.recipient;
+  if (!me.opened || S.reveal === 'opening') {
+    return `${head('Draw is open')}<div class="center"><div class="letter ${S.reveal === 'opening' ? 'opening' : ''}">✉</div><h2>Your mystery envelope</h2>
+      <p class="muted">Someone is waiting for the perfect gift from you.</p>${errBox()}<button class="primary" ${S.reveal === 'opening' ? 'disabled' : ''} data-act="open-envelope">Open my envelope</button></div>${logoutBtn}`;
+  }
+  const notices = me.notices.length ? `<div class="note" style="margin-bottom:12px"><b>🔔 ${plural(me.notices.length, 'update')}</b><br>${me.notices.map((n) => esc(n.text) + ' · ' + new Date(n.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })).join('<br>')}<br><button class="sm" style="margin-top:6px" data-act="seen">Got it</button></div>` : '';
+  return `${head('Draw complete')}${notices}
+    <div class="center"><small>YOU ARE GIVING A GIFT TO</small><h1 style="font-size:32px;margin:4px 0 2px">${esc(t ? t.name : '')}</h1><small>Budget up to ${rm(info.budget)}</small></div>
+    <div class="card flat gift other" style="margin-top:14px;padding:12px;border-style:solid"><h3>${esc(t ? t.name : '')}'s wishlist</h3>
+      ${t && t.wish.length ? t.wish.map((g, i) => `<div class="gift"><div class="row"><span class="n">${medal(i)}</span><div class="grow"><b>${esc(g.name)}</b><br><small>${rm(g.price)}</small></div></div></div>`).join('') : '<p class="muted"><small>No wishlist yet. You will get an update when they save one.</small></p>'}</div>
+    <div class="card flat" style="padding:12px;margin-top:10px"><div class="row"><b class="grow">My wishlist</b>${info.wishLocked ? '<span class="pill">Editing closed</span>' : `<button class="sm" data-act="edit">${me.wish.length ? 'Edit' : 'Add wishlist'}</button>`}</div>
+      ${S.flash ? `<p class="note g" style="margin-top:8px">${esc(S.flash)}</p>` : ''}
+      ${me.wish.length ? me.wish.map((g, i) => `<div class="row" style="margin-top:6px"><span>${medal(i)}</span><span class="grow">${esc(g.name)}</span><small>${rm(g.price)}</small></div>`).join('') : '<p class="muted"><small>You have not saved a wishlist yet.</small></p>'}</div>
+    <p class="note g" style="margin-top:10px">Keep it secret. Nobody, including ${esc(t ? t.name : 'them')}, knows who is gifting to them.</p>${logoutBtn}`;
+}
