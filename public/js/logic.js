@@ -64,7 +64,7 @@ const passcode = (v) => {
 };
 const nameKey = (s) => s.trim().replace(/\s+/g, ' ').normalize('NFKC').toLowerCase();
 
-// A wishlist item is a web link plus a short description. Only http(s) links are accepted ("shop.com/x" gets https://).
+// A wishlist item is a short description plus an optional web link. Only http(s) links are accepted ("shop.com/x" gets https://).
 const giftUrl = (v) => {
   const raw = typeof v === 'string' ? v.trim() : '';
   if (!raw) bad('Add a link to the gift.');
@@ -498,7 +498,11 @@ route('PUT', '/api/me/wishlist', (c) => {
   if (!Array.isArray(list)) bad('Wishlist is required.');
   if (list.length < minReq(e)) bad(`Add at least ${minReq(e)} gift${minReq(e) > 1 ? 's' : ''} to save.`);
   if (list.length > e.wishMax) bad(`You can add at most ${e.wishMax} gift${e.wishMax > 1 ? 's' : ''}.`);
-  const wish = list.map((g) => ({ url: giftUrl(g && g.url), desc: text(g && g.desc, 120, 'Short description') }));
+  const wish = list.map((g) => {
+    const desc = text(g && g.desc, 120, 'Short description');
+    const has = g.url !== undefined && g.url !== null && String(g.url).trim() !== '';
+    return has ? { url: giftUrl(g.url), desc } : { desc };
+  });
   const first = m.wish.length === 0;
   m.wish = wish; m.submitted = true;
   if (e.drawn) {

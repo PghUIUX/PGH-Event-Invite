@@ -93,10 +93,8 @@ export function act(name, el) {
     case 'refresh': return loadMe();
     case 'edit': if (S.info.wishLocked) return; S.draft = S.me.wish.map((g) => ({ ...g })); S.editing = true; S.flash = ''; S.err = ''; return draw();
     case 'cancel-edit': S.editing = false; S.draft = []; S.err = ''; return draw();
-    case 'add-gift': return addGift();
-    case 'del-gift': S.draft.splice(Number(el.dataset.i), 1); return draw();
     case 'save': return run(async () => {
-      const r = await api('/api/me/wishlist', { method: 'PUT', body: { wish: S.draft }, token: tok() });
+      const r = await api('/api/me/wishlist', { method: 'PUT', body: { wish: readGifts() }, token: tok() });
       S.me = r.me; S.info = { ...S.info, ...r.event }; S.recipient = r.recipient; S.editing = false; S.draft = [];
       S.flash = S.info.drawn ? 'Saved. The person gifting to you has been told your wishlist changed.' : '';
     });
@@ -122,17 +120,21 @@ function giftBody(g) {
   } else if (g.price) link = '<br><small>' + rm(g.price) + '</small>';
   return '<b>' + esc(title) + '</b>' + link;
 }
-function addGift() {
-  const url = val('gUrl').trim(), desc = val('gDesc').trim().replace(/\s+/g, ' ');
-  const max = S.info.wishMax;
-  if (S.draft.length >= max) return;
-  if (!url) { S.err = 'Paste a link to the gift.'; return draw(); }
-  let u = null;
-  try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : 'https://' + url); } catch { /* checked below */ }
-  if (!u || !/^https?:$/.test(u.protocol) || !u.hostname.includes('.') || /\s/.test(url)) { S.err = 'That link does not look right. Paste the full web address.'; return draw(); }
-  if (!desc) { S.err = 'Add a short description, for example the size or colour.'; return draw(); }
-  S.draft.push({ url: u.href, desc }); S.err = ''; draw();
-  document.getElementById('gUrl')?.focus();
+// Reads every gift row on the screen. A row needs a description; the link is optional.
+function readGifts() {
+  const { wishMax: N, wishMin: min } = S.info, wish = [];
+  for (let i = 0; i < N; i++) {
+    const desc = val('gDesc' + i).trim().replace(/\s+/g, ' '), url = val('gUrl' + i).trim();
+    if (!desc && !url) continue;
+    if (!desc) throw new Error('Gift ' + (i + 1) + ': add a short description.');
+    if (!url) { wish.push({ desc }); continue; }
+    let u = null;
+    try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : 'https://' + url); } catch { /* checked below */ }
+    if (!u || !/^https?:$/.test(u.protocol) || !u.hostname.includes('.') || /\s/.test(url)) throw new Error('Gift ' + (i + 1) + ': that link does not look right. Paste the full web address, or leave it empty.');
+    wish.push({ desc, url: u.href });
+  }
+  if (wish.length < min) throw new Error('Fill in at least ' + min + ' gift' + (min > 1 ? 's' : '') + ' to save.');
+  return wish;
 }
 async function openEnvelope() {
   S.busy = true; S.reveal = 'opening'; draw();
@@ -147,7 +149,7 @@ async function openEnvelope() {
 function draw() {
   if (!root || !S) return;
   const inner = S.view === 'loading' ? '<div class="loading">Loading…</div>' : S.view === 'gone' ? goneView() : S.view === 'auth' ? authView() : meView();
-  paint(root, `<div class="phone"><div class="brand"><b>PGH 收金哥</b></div>${inner}</div><p class="foot">PGH Gift Exchange</p>`, !!S.err);
+  paint(root, `<div class="phone"><div class="brand"><b>PGH 收金哥</b></div>${inner}</div><p class="foot">PGH Gift Exchange</p>`, !!S.err || !!root.querySelector('#gDesc0'));
 }
 const head = (sub) => `<div class="center" style="margin-bottom:14px"><h2 style="margin:0">${esc(S.info.name)}</h2><small>Budget ${rm(S.info.budget)} per gift${sub ? ' · ' + sub : ''}</small></div>`;
 const errBox = () => `<div class="err" role="alert">${esc(S.err)}</div>`;
@@ -207,16 +209,18 @@ function closedView() {
   return `${head('Hi ' + esc(S.me.name))}<div class="center" style="padding:20px 0"><div class="big">🔒</div><h2 style="margin-top:12px">Wishlist editing is closed</h2><p class="muted">You did not save a wishlist before it closed. You can add gifts if the admin reopens editing.</p></div>${logoutBtn}`;
 }
 function wishView() {
-  const { info, me } = S, d = S.draft, N = info.wishMax, min = info.wishMin, full = d.length >= N, gs = N > 1 ? 'gifts' : 'gift';
+  const { info, me } = S, d = S.draft, N = info.wishMax, min = info.wishMin, gs = min > 1 ? 'gifts' : 'gift';
+  const rows = Array.from({ length: N }, (_, i) => {
+    const g = d[i] || {};
+    return `<div class="gift"><div class="row" style="margin-bottom:4px"><span class="n">${medal(i)}</span><b class="grow">Gift ${i + 1}</b><small>${i < min ? 'required' : 'optional'}</small></div>
+      <label for="gDesc${i}" style="margin-top:0">Short description</label><input id="gDesc${i}" maxlength="120" value="${esc(g.desc || g.name || '')}" placeholder="e.g. Coffee tumbler, black, 500ml" autocomplete="off">
+      <label for="gUrl${i}">Link (optional)</label><input id="gUrl${i}" type="text" inputmode="url" maxlength="500" value="${esc(g.url || '')}" placeholder="https://shopee.com.my/..." autocomplete="off"></div>`;
+  }).join('');
   return `${head('Hi ' + esc(me.name))}
-    <div class="card flat" style="margin-top:14px;padding:14px"><h3>My wishlist (${d.length}/${N})</h3>
-    <p class="muted"><small>Add at least ${min} and up to ${N} ${gs} you would love. Your Secret Santa will pick from these.</small></p>
-    ${d.map((g, i) => `<div class="gift"><div class="row"><span class="n">${medal(i)}</span><div class="grow">${giftBody(g)}</div><button class="danger sm" data-act="del-gift" data-i="${i}">Remove</button></div></div>`).join('')}
-    ${full ? '' : `<form data-act="add-gift"><label for="gUrl">Link to the gift</label><input id="gUrl" type="text" inputmode="url" maxlength="500" placeholder="https://shopee.com.my/..." autocomplete="off">
-      <label for="gDesc">Short description</label><input id="gDesc" maxlength="120" placeholder="e.g. Coffee tumbler, black, 500ml">${errBox()}<button class="block" type="submit">+ Add gift</button></form>`}
-    ${full && S.err ? errBox() : ''}</div>
-    <button class="primary block" ${d.length >= min && !S.busy ? '' : 'disabled'} data-act="save">Save</button>
-    ${d.length < min ? `<p class="center"><small>Add ${min - d.length} more gift${min - d.length > 1 ? 's' : ''} to save.</small></p>` : ''}
+    <div class="card flat" style="margin-top:14px;padding:14px"><h3>My wishlist</h3>
+    <p class="muted"><small>Fill in at least ${min} ${gs}, up to ${N}. Add a link if you have one, or just describe what you would love. Your Secret Santa will pick from these.</small></p>
+    ${rows}${errBox()}</div>
+    <button class="primary block" ${S.busy ? 'disabled' : ''} data-act="save">Save</button>
     ${S.editing ? '<button class="block" style="margin-top:8px" data-act="cancel-edit">Cancel, keep my old wishlist</button>' : ''}
     <p class="note" style="margin-top:10px">${info.drawn ? 'When you save, the person gifting to you gets an update with your latest wishlist.' : 'You can keep editing until the admin closes wishlist editing.'}</p>${logoutBtn}`;
 }

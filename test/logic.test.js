@@ -106,16 +106,17 @@ test('wishlist rules: minimum, maximum, link and description', async () => {
   await ok(db, 'POST', `/api/admin/events/${e.id}/members/${id}/approve`, { token });
   await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'https://shop.test/One', desc: 'One' }] } });
   await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [1, 2, 3, 4].map((n) => ({ url: 'https://shop.test/g' + n, desc: 'G' + n })) } });
-  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: '', desc: 'No link' }, { url: 'https://shop.test/B', desc: 'B' }] } });
   await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'javascript:alert(1)', desc: 'XSS' }, { url: 'https://shop.test/B', desc: 'B' }] } });
   await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'ftp://x.com/a', desc: 'ftp' }, { url: 'https://shop.test/B', desc: 'B' }] } });
   await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'not a link', desc: 'spaces' }, { url: 'https://shop.test/B', desc: 'B' }] } });
   await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'https://shop.test/a', desc: '' }, { url: 'https://shop.test/B', desc: 'B' }] } });
   await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'https://shop.test/a', desc: 'x'.repeat(121) }, { url: 'https://shop.test/B', desc: 'B' }] } });
   await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'https://shop.test/' + 'a'.repeat(500), desc: 'long' }, { url: 'https://shop.test/B', desc: 'B' }] } });
-  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ desc: 'missing url' }, { url: 'https://shop.test/B', desc: 'B' }] } });
   const r = await ok(db, 'PUT', '/api/me/wishlist', { token: pt, body: { wish: [{ url: 'https://shop.test/A', desc: 'A' }, { url: 'https://shop.test/B', desc: 'B' }] } });
   assert.equal(r.me.submitted, true);
+  // the link is optional
+  const r3 = await ok(db, 'PUT', '/api/me/wishlist', { token: pt, body: { wish: [{ desc: 'Surprise me' }, { url: '', desc: 'Any book' }] } });
+  assert.deepEqual(r3.me.wish, [{ desc: 'Surprise me' }, { desc: 'Any book' }]);
   // a link without https:// is accepted and tidied; items keep only url and description
   const r2 = await ok(db, 'PUT', '/api/me/wishlist', { token: pt, body: { wish: [{ url: ' shop.test/mug ', desc: ' A   mug ', price: 5 }, { url: 'https://shop.test/B', desc: 'B' }] } });
   assert.deepEqual(r2.me.wish[0], { url: 'https://shop.test/mug', desc: 'A mug' });
