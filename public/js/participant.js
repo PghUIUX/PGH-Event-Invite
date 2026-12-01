@@ -18,7 +18,7 @@ export function start(el, c) {
   timer = setInterval(poll, POLL_MS);
   boot();
 }
-export function stop() { clearInterval(timer); root = null; S = null; }
+export function stop() { clearInterval(timer); document.body.classList.remove('xmas'); root = null; S = null; }
 export function external() { poll(); }
 
 /* ---------- loading ---------- */
@@ -151,7 +151,7 @@ async function openEnvelope() {
 
 /* ---------- views ---------- */
 const FX_MS = 7000;
-// A gold glow around the card plus confetti from the revealed name, on top of the page. Skipped for people who asked for less motion.
+// Confetti from the revealed name, on top of the page. Skipped for people who asked for less motion.
 function burst() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const target = root.querySelector('.reveal-name');
@@ -171,8 +171,11 @@ function burst() {
 }
 function draw() {
   if (!root || !S) return;
+  S.glowOn = false;
+  document.body.classList.toggle('xmas', S.view === 'me'); // festive background only after login
   const inner = S.view === 'loading' ? '<div class="loading">Loading…</div>' : S.view === 'gone' ? goneView() : S.view === 'auth' ? authView() : meView();
-  const glow = S.fx ? ' glow" style="--t:' + ((Date.now() - S.fx.at) / 1000).toFixed(2) + 's' : '';
+  // The glow keeps pulsing while the revealed card is on screen. It follows the clock, so a redraw does not restart the beat.
+  const glow = S.glowOn ? ' glow" style="--t:' + ((Date.now() % 4800) / 1000).toFixed(2) + 's' : '';
   paint(root, `<div class="phone${glow}"><div class="brand"><b>PGH 收金哥</b></div>${inner}</div><p class="foot">PGH Gift Exchange</p>`, !!S.err || (!!root.querySelector('#gDesc0') && !S.fresh));
   S.fresh = false;
   if (S.fx && !S.fx.fired) { S.fx.fired = true; burst(); }
@@ -267,6 +270,7 @@ function resultView() {
   }
   const notices = me.notices.length ? `<div class="note" style="margin-bottom:12px"><b>🔔 ${plural(me.notices.length, 'update')}</b><br>${me.notices.map((n) => esc(n.text) + ' · ' + new Date(n.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })).join('<br>')}<br><button class="sm" style="margin-top:6px" data-act="seen">Got it</button></div>` : '';
   if (!S.fxSeen) { S.fxSeen = true; S.fx = { at: Date.now(), fired: false }; setTimeout(() => { if (S) S.fx = null; }, FX_MS); }
+  S.glowOn = true;
   const fxOn = !!S.fx;
   const up = fxOn ? ' fx-up' : '';
   return `<div class="fx">${head('Draw complete')}${notices}
