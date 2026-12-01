@@ -141,10 +141,10 @@ th{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px;co
   45%{box-shadow:0 0 28px 6px rgba(239,205,110,.45),0 30px 60px -30px rgba(20,23,43,.4)}
   65%{box-shadow:0 0 44px 11px rgba(239,205,110,.7),0 30px 60px -30px rgba(20,23,43,.4)}}
 .reveal-name{background:linear-gradient(100deg,var(--strong) 42%,#D9A82B 50%,var(--strong) 58%);background-size:260% 100%;background-position:0 0;-webkit-background-clip:text;background-clip:text;color:transparent;
-  animation:nameIn 1.1s var(--ease) both,shine 2s ease-in-out both;animation-delay:calc(.35s - var(--t,0s)),calc(1.1s - var(--t,0s))}
+  animation:nameIn .6s var(--ease) both,shine 1.1s ease-in-out both;animation-delay:calc(.12s - var(--t,0s)),calc(.65s - var(--t,0s))}
 @keyframes nameIn{0%{opacity:0;transform:scale(.45);filter:blur(16px);letter-spacing:.35em}60%{opacity:1;transform:scale(1.12);filter:blur(0)}100%{opacity:1;transform:none;filter:none;letter-spacing:normal}}
 @keyframes shine{from{background-position:100% 0}to{background-position:0 0}}
-.fx-up{animation:fxUp .7s var(--ease) both;animation-delay:calc(var(--i,0) * .18s + .2s - var(--t,0s))}
+.fx-up{animation:fxUp .4s var(--ease) both;animation-delay:calc(var(--i,0) * .09s + .1s - var(--t,0s))}
 @keyframes fxUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 .confetti{position:fixed;z-index:60;width:9px;height:14px;border-radius:2px;pointer-events:none;left:var(--x);top:var(--y);background:var(--c);animation:confetti var(--dur) cubic-bezier(.15,.7,.4,1) forwards}
 @keyframes confetti{0%{transform:translate(0,0) rotate(0);opacity:1}70%{opacity:1}100%{transform:translate(var(--dx),var(--dy)) rotate(var(--rot));opacity:0}}
@@ -155,4 +155,6 @@ body.xmas{background:#2a0d16}
 body.xmas::before{content:"";position:fixed;inset:-40px;z-index:-1;background:url(../img/christmas-bg.webp) center/cover no-repeat;filter:blur(10px) saturate(1.05);opacity:.85;pointer-events:none}
 body.xmas::after{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(16,4,10,.5),rgba(16,4,10,.62));pointer-events:none}
 body.xmas .foot{color:rgba(255,255,255,.72)}
-body.xmas .phone{background:rgba(255,255,255,.9);-webkit-backdrop-filter:blur(14px) saturate(1.2);backdrop-filter:blur(14px) saturate(1.2);border-color:rgba(255,255,255,.55)}
+body.xmas .phone{background:rgba(255,255,255,.75);-webkit-backdrop-filter:blur(14px) saturate(1.2);backdrop-filter:blur(14px) saturate(1.2);border-color:rgba(255,255,255,.55)}
+/* darker grey text on the glass card so it stays readable over the picture */
+body.xmas .phone{--muted:#3F4560}

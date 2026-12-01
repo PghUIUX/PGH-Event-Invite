@@ -150,7 +150,7 @@ async function openEnvelope() {
 }
 
 /* ---------- views ---------- */
-const FX_MS = 7000;
+const FX_MS = 3000;
 // Confetti from the revealed name, on top of the page. Skipped for people who asked for less motion.
 function burst() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -163,11 +163,11 @@ function burst() {
     const c = document.createElement('i');
     c.className = 'confetti';
     c.style.cssText = '--x:' + (r.left + r.width / 2) + 'px;--y:' + (r.top + r.height / 2) + 'px;--c:' + colors[i % colors.length] +
-      ';--dx:' + Math.round(Math.cos(a) * v) + 'px;--dy:' + Math.round(Math.sin(a) * v + 220 + Math.random() * 160) + 'px;--rot:' + Math.round(Math.random() * 900 - 450) + 'deg;--dur:' + (1.8 + Math.random() * 1.4).toFixed(2) + 's';
+      ';--dx:' + Math.round(Math.cos(a) * v) + 'px;--dy:' + Math.round(Math.sin(a) * v + 220 + Math.random() * 160) + 'px;--rot:' + Math.round(Math.random() * 900 - 450) + 'deg;--dur:' + (0.9 + Math.random() * 0.7).toFixed(2) + 's';
     box.appendChild(c);
   }
   document.body.appendChild(box);
-  setTimeout(() => box.remove(), 3600);
+  setTimeout(() => box.remove(), 2000);
 }
 function draw() {
   if (!root || !S) return;
