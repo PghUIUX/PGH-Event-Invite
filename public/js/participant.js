@@ -91,11 +91,13 @@ export function act(name, el) {
     case 'back-login': S.tab = 'login'; S.forgot = null; set(rstKey(), null); S.err = ''; return draw();
     case 'logout': set(tokKey(), null); S.me = null; S.view = 'auth'; S.tab = 'login'; S.editing = false; S.err = ''; return draw();
     case 'refresh': return loadMe();
-    case 'edit': if (S.info.wishLocked) return; S.draft = S.me.wish.map((g) => ({ ...g })); S.editing = true; S.flash = ''; S.err = ''; return draw();
-    case 'cancel-edit': S.editing = false; S.draft = []; S.err = ''; return draw();
+    case 'edit': if (S.info.wishLocked) return; S.draft = S.me.wish.map((g) => ({ ...g })); S.slots = 0; S.editing = true; S.flash = ''; S.err = ''; return draw();
+    case 'cancel-edit': S.editing = false; S.draft = []; S.slots = 0; S.err = ''; return draw();
+    case 'add-slot': S.draft = rawGifts(); S.slots = Math.min(S.info.wishMax, S.slots + 1); S.err = ''; return draw();
+    case 'del-slot': { const rows = rawGifts(); rows.splice(Number(el.dataset.i), 1); S.draft = rows; S.slots = Math.max(1, S.slots - 1); S.err = ''; S.fresh = true; return draw(); }
     case 'save': return run(async () => {
       const r = await api('/api/me/wishlist', { method: 'PUT', body: { wish: readGifts() }, token: tok() });
-      S.me = r.me; S.info = { ...S.info, ...r.event }; S.recipient = r.recipient; S.editing = false; S.draft = [];
+      S.me = r.me; S.info = { ...S.info, ...r.event }; S.recipient = r.recipient; S.editing = false; S.draft = []; S.slots = 0;
       S.flash = S.info.drawn ? 'Saved. The person gifting to you has been told your wishlist changed.' : '';
     });
     case 'open-envelope': return openEnvelope();
@@ -120,10 +122,12 @@ function giftBody(g) {
   } else if (g.price) link = '<br><small>' + rm(g.price) + '</small>';
   return '<b>' + esc(title) + '</b>' + link;
 }
+// The gift rows exactly as typed (no checks), so the form can add or remove a row without losing text.
+function rawGifts() { return Array.from({ length: S.slots }, (_, i) => ({ desc: val('gDesc' + i), url: val('gUrl' + i) })); }
 // Reads every gift row on the screen. A row needs a description; the link is optional.
 function readGifts() {
-  const { wishMax: N, wishMin: min } = S.info, wish = [];
-  for (let i = 0; i < N; i++) {
+  const { wishMin: min } = S.info, wish = [];
+  for (let i = 0; i < S.slots; i++) {
     const desc = val('gDesc' + i).trim().replace(/\s+/g, ' '), url = val('gUrl' + i).trim();
     if (!desc && !url) continue;
     if (!desc) throw new Error('Gift ' + (i + 1) + ': add a short description.');
@@ -149,7 +153,8 @@ async function openEnvelope() {
 function draw() {
   if (!root || !S) return;
   const inner = S.view === 'loading' ? '<div class="loading">Loading…</div>' : S.view === 'gone' ? goneView() : S.view === 'auth' ? authView() : meView();
-  paint(root, `<div class="phone"><div class="brand"><b>PGH 收金哥</b></div>${inner}</div><p class="foot">PGH Gift Exchange</p>`, !!S.err || !!root.querySelector('#gDesc0'));
+  paint(root, `<div class="phone"><div class="brand"><b>PGH 收金哥</b></div>${inner}</div><p class="foot">PGH Gift Exchange</p>`, !!S.err || (!!root.querySelector('#gDesc0') && !S.fresh));
+  S.fresh = false;
 }
 const head = (sub) => `<div class="center" style="margin-bottom:14px"><h2 style="margin:0">${esc(S.info.name)}</h2><small>Budget ${rm(S.info.budget)} per gift${sub ? ' · ' + sub : ''}</small></div>`;
 const errBox = () => `<div class="err" role="alert">${esc(S.err)}</div>`;
@@ -210,16 +215,17 @@ function closedView() {
 }
 function wishView() {
   const { info, me } = S, d = S.draft, N = info.wishMax, min = info.wishMin, gs = min > 1 ? 'gifts' : 'gift';
-  const rows = Array.from({ length: N }, (_, i) => {
+  if (!S.slots) S.slots = Math.min(N, Math.max(1, min, d.length));
+  const rows = Array.from({ length: S.slots }, (_, i) => {
     const g = d[i] || {};
-    return `<div class="gift"><div class="row" style="margin-bottom:4px"><span class="n">${medal(i)}</span><b class="grow">Gift ${i + 1}</b><small>${i < min ? 'required' : 'optional'}</small></div>
+    return `<div class="gift"><div class="row" style="margin-bottom:4px"><span class="n">${medal(i)}</span><b class="grow">Gift ${i + 1}</b>${i < min ? '<small>required</small>' : `<small>optional</small><button class="danger sm" style="margin-left:8px" data-act="del-slot" data-i="${i}">Remove</button>`}</div>
       <label for="gDesc${i}" style="margin-top:0">Short description</label><input id="gDesc${i}" maxlength="120" value="${esc(g.desc || g.name || '')}" placeholder="e.g. Coffee tumbler, black, 500ml" autocomplete="off">
       <label for="gUrl${i}">Link (optional)</label><input id="gUrl${i}" type="text" inputmode="url" maxlength="500" value="${esc(g.url || '')}" placeholder="https://shopee.com.my/..." autocomplete="off"></div>`;
   }).join('');
   return `${head('Hi ' + esc(me.name))}
     <div class="card flat" style="margin-top:14px;padding:14px"><h3>My wishlist</h3>
-    <p class="muted"><small>Fill in at least ${min} ${gs}, up to ${N}. Add a link if you have one, or just describe what you would love. Your Secret Santa will pick from these.</small></p>
-    ${rows}${errBox()}</div>
+    <p class="muted"><small>Fill in at least ${min} ${gs}. You can add up to ${N}. Add a link if you have one, or just describe what you would love. Your Secret Santa will pick from these.</small></p>
+    ${rows}${S.slots < N ? '<button class="block" type="button" data-act="add-slot">+ Add another gift</button><p class="center" style="margin:6px 0 0"><small>' + S.slots + ' of up to ' + N + '</small></p>' : '<p class="center" style="margin:6px 0 0"><small>You have reached the maximum of ' + N + '.</small></p>'}${errBox()}</div>
     <button class="primary block" ${S.busy ? 'disabled' : ''} data-act="save">Save</button>
     ${S.editing ? '<button class="block" style="margin-top:8px" data-act="cancel-edit">Cancel, keep my old wishlist</button>' : ''}
     <p class="note" style="margin-top:10px">${info.drawn ? 'When you save, the person gifting to you gets an update with your latest wishlist.' : 'You can keep editing until the admin closes wishlist editing.'}</p>${logoutBtn}`;
