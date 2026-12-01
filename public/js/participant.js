@@ -176,7 +176,11 @@ function draw() {
   const inner = S.view === 'loading' ? '<div class="loading">Loading…</div>' : S.view === 'gone' ? goneView() : S.view === 'auth' ? authView() : meView();
   // The glow keeps pulsing while the revealed card is on screen. It follows the clock, so a redraw does not restart the beat.
   const glow = S.glowOn ? ' glow" style="--t:' + ((Date.now() % 4800) / 1000).toFixed(2) + 's' : '';
-  paint(root, `<div class="phone${glow}">${S.view === 'me' ? '<i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>' : ''}<div class="brand"><b>PGH 收金哥</b></div>${inner}</div><p class="foot">PGH Gift Exchange</p>`, !!S.err || (!!root.querySelector('#gDesc0') && !S.fresh));
+  const card = `<div class="phone${glow}"><div class="brand"><b>PGH 收金哥</b></div>${inner}</div>`;
+  // The corner pieces sit beside the card, not inside it, so their movement never makes the frosted card redraw.
+  const corners = '<i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>';
+  const page = S.view === 'me' ? `<div class="phone-wrap" style="--c:${((Date.now() % 3400) / 1000).toFixed(2)}s">${card}${corners}</div>` : card;
+  paint(root, `${page}<p class="foot">PGH Gift Exchange</p>`, !!S.err || (!!root.querySelector('#gDesc0') && !S.fresh));
   S.fresh = false;
   if (S.fx && !S.fx.fired) { S.fx.fired = true; burst(); }
 }
