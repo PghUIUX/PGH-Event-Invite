@@ -16,7 +16,6 @@ export function start(el, parts) {
   timer = setInterval(() => { if (tok() && !S.modal && !S.busy && !document.hidden) load(true); }, AUTO_REFRESH_MS);
   if (tok()) load(); else status();
 }
-export function external() { if (S && tok() && !S.modal && !S.busy && S.view !== 'login') load(true); }
 async function status() {
   try { const r = await api('/api/admin/status'); S.setup = !!r.canSetup; S.noAdmin = !r.configured && !r.canSetup; } catch (e) { S.err = e.message; }
   draw();
@@ -28,7 +27,7 @@ async function load(quiet) {
   if (!S) return;
   try {
     if (S.route[0] === 'event') { S.ev = await api(`/api/admin/events/${S.route[1]}`, { token: tok() }); S.view = 'event'; }
-    else { const r = await api('/api/admin/events', { token: tok() }); S.events = r.events; S.trash = r.trash; S.view = 'list'; }
+    else { const r = await api('/api/admin/events', { token: tok() }); S.events = r.events; S.trash = r.trash; S.owner = r.owner; S.view = 'list'; if (r.owner && S.main === 'admins') S.team = await api('/api/admin/admins', { token: tok() }); }
     S.synced = Date.now();
     if (!quiet) S.err = '';
   } catch (e) { fail(e, quiet); }
@@ -63,6 +62,16 @@ export async function act(name, el) {
       const r = await api('/api/admin/setup', { method: 'POST', body: { email: val('sEmail'), password: val('sPass') } });
       set(KEY, r.token); S.view = 'loading'; S.setup = false; await load();
     }, { keepModal: true });
+    case 'main-tab': S.main = d.tab; S.note = ''; S.shown = {}; return S.main === 'admins' ? load() : draw();
+    case 'add-admin': return run(async () => {
+      S.team = await post('/api/admin/admins', { email: val('aEmail'), password: val('aPass') });
+      S.note = 'Sub admin created ✓';
+    });
+    case 'show-pass': S.shown = S.shown || {}; S.shown[d.id] = !S.shown[d.id]; return draw();
+    case 'ask-reset-admin': S.modal = { type: 'reset-admin', id: Number(d.id), err: '' }; return draw();
+    case 'reset-admin': return run(async () => { S.team = await api(`/api/admin/admins/${S.modal.id}`, { method: 'PATCH', body: { password: val('rPass') }, token: tok() }); S.note = 'Password changed ✓'; });
+    case 'del-admin': return run(async () => { S.team = await api(`/api/admin/admins/${d.id}`, { method: 'DELETE', token: tok() }); S.note = 'Sub admin removed'; });
+    case 'ask-del-admin': S.modal = { type: 'del-admin', id: Number(d.id), err: '' }; return draw();
     case 'export': return run(async () => {
       const data = await api('/api/admin/export', { token: tok() });
       const a = document.createElement('a');
@@ -96,7 +105,7 @@ export async function act(name, el) {
     });
     case 'toggle-lock': return run(async () => { S.ev = await post(evPath('/lock'), { locked: !S.ev.wishLocked }); });
     case 'draw': return run(async () => { S.ev = await post(evPath('/draw')); });
-    case 'redraw': return run(async () => { S.ev = await post(evPath('/redraw')); });
+    case 'restart': return run(async () => { S.ev = await post(evPath('/restart'), { max: val('rMax') }); S.tab = 'approve'; });
     case 'end': return run(async () => { S.ev = await post(evPath('/end')); });
     case 'delete': return run(async () => { await api(evPath(), { method: 'DELETE', token: tok() }); location.hash = '#/admin'; });
     case 'undo': return run(async () => { await post(`/api/admin/events/${d.id}/undo`); await load(true); });
@@ -139,7 +148,7 @@ function draw() {
   paint(root, body + (S.modal ? modalView() : ''), !!(S.err || (S.modal && S.modal.err)));
 }
 function shell(inner) {
-  return `<header class="top"><div class="brand"><b>PGH 收金哥</b><small>Admin console</small></div>
+  return `<header class="top"><div class="brand"><b>PGH 收金哥</b><small>${S.owner ? 'Super admin console' : 'Admin console'}</small></div>
     <div class="row"><small>${S.synced ? 'Updated ' + timeOf(S.synced) : ''}</small><button class="sm" data-act="refresh" aria-label="Refresh">↻ Refresh</button><button class="sm" data-act="logout">Log out</button></div></header>
     ${S.err ? `<div class="banner bad" role="alert">${esc(S.err)}</div>` : ''}${S.msg ? `<div class="banner ok" role="status">${esc(S.msg)}</div>` : ''}${inner}`;
 }
@@ -174,7 +183,7 @@ function listView() {
   const cards = S.events.map((e) => `
     <div class="card ev" style="margin:0" role="button" tabindex="0" aria-label="Open ${esc(e.name)}" data-act="open" data-id="${e.id}">
       <div class="row"><h3 class="grow">${esc(e.name)}</h3><span class="pill ${e.ended ? '' : e.drawn ? 'ok' : 'wait'}">${e.ended ? 'Ended' : e.drawn ? 'Drawn' : 'Collecting'}</span></div>
-      <p class="muted" style="margin-bottom:12px">${esc(e.desc || 'No description')}</p>
+      <p class="muted" style="margin-bottom:12px">${esc(e.desc || 'No description')}</p>${S.owner && e.by !== 'Super admin' ? `<p style="margin:-6px 0 10px"><small>Created by ${esc(e.by)}</small></p>` : ''}
       <div class="row" style="gap:18px;margin-bottom:12px">
         <div><b>${e.approved}/${e.max}</b><br><small>Approved</small></div>
         <div><b>${e.saved}/${e.approved}</b><br><small>Saved</small></div>
@@ -184,11 +193,32 @@ function listView() {
   const trash = S.trash.length ? `<h2 style="margin-top:26px">Recently deleted</h2>
     <p class="muted">Deleted events and their participant accounts are removed for good after 3 days. Undo brings everything back.</p>
     <div class="card"><div class="list">${S.trash.map((t) => `<div><div class="grow"><b>${esc(t.name)}</b><br><small>${plural(t.members, 'participant account')} disabled · removed for good in <b>${left(t.purgeAt)}</b></small></div><button class="primary sm" data-act="undo" data-id="${t.id}">Undo delete</button></div>`).join('')}</div></div>` : '';
-  return `<div class="row" style="margin-bottom:12px"><h1 class="grow" style="margin:0">Events &amp; projects</h1><button class="primary" data-act="modal" data-type="create">+ New event</button></div>
+  const tabs = S.owner ? `<div class="tabs" role="tablist" style="margin-bottom:14px">
+      <button class="${S.main !== 'admins' ? 'on' : ''}" data-act="main-tab" data-tab="events">Events</button>
+      <button class="${S.main === 'admins' ? 'on' : ''}" data-act="main-tab" data-tab="admins">Sub admins${S.team && S.team.admins.length ? `<span class="cnt">${S.team.admins.length}</span>` : ''}</button></div>` : '';
+  if (S.owner && S.main === 'admins') return tabs + teamView();
+  return tabs + `<div class="row" style="margin-bottom:12px"><h1 class="grow" style="margin:0">${S.owner ? 'All events &amp; projects' : 'My events &amp; projects'}</h1><button class="primary" data-act="modal" data-type="create">+ New event</button></div>
     <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(290px,1fr))">${cards}</div>
     ${S.events.length ? '' : '<div class="card center"><p class="muted">No events yet. Create one to get an invitation link.</p></div>'}${trash}
-    <div class="card tight" style="margin-top:18px"><div class="row"><div class="grow"><b>Backup</b><br><small>Download a copy of all events as a JSON file now and then.</small></div>
-      <button class="sm" data-act="export">Export data</button><button class="sm" data-act="import-pick">Import…</button><input id="importFile" type="file" accept="application/json,.json" hidden></div></div>`;
+    ${S.owner ? `<div class="card tight" style="margin-top:18px"><div class="row"><div class="grow"><b>Backup</b><br><small>Download a copy of all events as a JSON file now and then.</small></div>
+      <button class="sm" data-act="export">Export data</button><button class="sm" data-act="import-pick">Import…</button><input id="importFile" type="file" accept="application/json,.json" hidden></div></div>` : ''}`;
+}
+function teamView() {
+  const t = S.team || { admins: [] };
+  return `<div class="row" style="margin-bottom:12px"><h1 class="grow" style="margin:0">Sub admins</h1></div>
+    <div class="card"><h3 style="margin-top:0">Create a sub admin</h3>
+      <p class="muted">Choose their email and password, then tell them. They log in on the normal admin login page and can create and run their own events and projects. They cannot see other people's events or manage admins. You see everything.</p>
+      <form data-act="add-admin" autocomplete="off"><div class="row" style="align-items:flex-end">
+        <div class="grow"><label for="aEmail">Email (their login ID)</label><input id="aEmail" type="email" placeholder="name@company.com" required></div>
+        <div class="grow"><label for="aPass">Password (8 or more characters)</label><input id="aPass" type="text" minlength="8" autocomplete="off" required></div>
+        <button class="primary" type="submit" style="margin-bottom:3px" ${S.busy ? 'disabled' : ''}>Create</button></div></form>
+      <div style="min-height:20px;margin-top:6px;color:var(--green);font-size:13px">${esc(S.note || '')}</div></div>
+    <div class="card"><h3 style="margin-top:0">Sub admin list</h3>
+      ${t.admins.length ? `<div class="scroll"><table><tr><th>Email (ID)</th><th>Password</th><th></th></tr>${t.admins.map((a) => `<tr>
+        <td><b>${esc(a.email)}</b></td>
+        <td><code>${S.shown && S.shown[a.id] ? esc(a.password || 'not saved') : '••••••••'}</code> <button class="sm" data-act="show-pass" data-id="${a.id}">${S.shown && S.shown[a.id] ? 'Hide' : 'Show'}</button></td>
+        <td><button class="sm" data-act="ask-reset-admin" data-id="${a.id}">Change password</button> <button class="danger sm" data-act="ask-del-admin" data-id="${a.id}">Remove</button></td></tr>`).join('')}</table></div>
+        <small>Only you can see these passwords. Give each sub admin a password they do not use anywhere else.</small>` : '<p class="muted">No sub admins yet.</p>'}</div>`;
 }
 function left(purgeAt) {
   const ms = Math.max(0, purgeAt - Date.now());
@@ -223,11 +253,11 @@ function eventView() {
     <small>Do not share this list. Participants never see who is gifting to them.</small></div>` : '';
 
   const drawBox = e.drawn
-    ? `<p class="note g" style="margin-top:10px"><b>Draw done · #${esc(e.sealCode)}</b><br>Only you see who gives to whom.${e.redraws ? ` Redrawn ${e.redraws}×.` : ''}</p>
+    ? `<p class="note g" style="margin-top:10px"><b>Draw done · #${esc(e.sealCode)}</b><br>Only you see who gives to whom.${e.restarts ? ` Restarted ${e.restarts}×.` : ''}</p>
        <div class="row" style="margin-top:10px"><small class="grow">Envelopes opened</small><b>${opened}/${approved.length}</b></div>
        <div class="bar" style="margin-top:6px"><i style="width:${approved.length ? Math.round(opened / approved.length * 100) : 0}%"></i></div>
-       ${e.ended ? '<p class="note" style="margin-top:12px">Event ended. All participant accounts are closed.</p>' : `<div class="row" style="margin-top:12px"><button class="sm warm" data-act="modal" data-type="redraw">↻ Redraw…</button><button class="sm danger" data-act="modal" data-type="end">End event…</button></div>
-       <small>Redraw gives everyone a new recipient. Ending closes every participant account for good.</small>`}`
+       ${e.ended ? '<p class="note" style="margin-top:12px">Event ended. All participant accounts are closed.</p>' : `<div class="row" style="margin-top:12px"><button class="sm warm" data-act="modal" data-type="restart">↻ Restart…</button><button class="sm danger" data-act="modal" data-type="end">End event…</button></div>
+       <small>Restart cancels the draw so you can add people, then draw again. Ending closes every participant account for good.</small>`}`
     : `<button class="primary block" style="margin-top:10px" ${canDraw ? '' : 'disabled'} data-act="modal" data-type="draw">Confirm &amp; start draw</button>
        <small>${canDraw ? (allSaved ? 'Everyone has saved a wishlist. ' : `${approved.length - saved} not saved yet. You can still start, they can save after the draw. `) + 'Only you will see who gives to whom.' : 'Needs at least 2 approved participants.'}${pending.length ? ` ${pending.length} waiting for approval will not be in the draw.` : ''}</small>`;
 
@@ -269,6 +299,10 @@ function modalView() {
   const m = S.modal, e = S.ev;
   const box = (title, inner, actions) => `<div class="overlay" data-act="close-modal" data-self><div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2>${inner}
     <div class="err" role="alert">${esc(m.err || '')}</div><div class="row" style="margin-top:8px">${actions}<button data-act="close-modal">Cancel</button></div></div></div>`;
+  if (m.type === 'del-admin') { const a = ((S.team && S.team.admins) || []).find((x) => x.id === m.id);
+    return box(`Remove ${a ? a.email : 'sub admin'}?`, `<p class="muted">They are logged out right away and can no longer log in. Their events and projects are not deleted: they move to you.</p>`, '<button class="danger solid" data-act="del-admin" data-id="' + m.id + '">Remove sub admin</button>'); }
+  if (m.type === 'reset-admin') { const a = ((S.team && S.team.admins) || []).find((x) => x.id === m.id);
+    return box(`New password for ${a ? a.email : 'sub admin'}`, `<form data-act="reset-admin"><label for="rPass">New password (8 or more characters)</label><input id="rPass" type="text" minlength="8" autocomplete="off" required></form><p class="muted"><small>They are logged out and must use the new password.</small></p>`, '<button class="primary" data-act="reset-admin">Save password</button>'); }
   if (m.type === 'create') return box('Create an event', `
     <form data-act="create" id="createForm">
     <p class="muted">Set the size and budget first. You get an invitation link as soon as it is created.</p>
@@ -285,8 +319,9 @@ function modalView() {
   if (m.type === 'remove') { const p = e.members.find((x) => x.id === m.id); return box(`Remove ${p ? p.name : 'participant'}?`, `<p class="muted">Their account, passcode and wishlist${p && p.submitted ? ' (already saved)' : ''} are deleted and they can no longer log in. Their spot opens up again.</p>`, '<button class="danger" data-act="remove">Remove participant</button>'); }
   if (m.type === 'draw') { const a = e.members.filter((x) => x.status === 'approved'); const ns = a.filter((x) => !x.submitted).length;
     return box('Start the draw?', `<ul class="muted"><li>${a.length} participants get a random recipient. Nobody draws themselves.</li><li>Only you can see who gives to whom. Participants see only their own recipient.</li><li>The participant list locks. Wishlists stay open until you close editing.</li><li>When someone saves after the draw, the person gifting to them gets an update.</li>${ns ? `<li>${ns} have not saved a wishlist yet. They can save after the draw.</li>` : ''}</ul>`, '<button class="primary" data-act="draw">Start draw</button>'); }
-  if (m.type === 'redraw') { const n = e.members.filter((x) => x.status === 'approved').length;
-    return box('Redraw all names?', `<ul class="muted"><li>All ${n} participants get a new random recipient. Nobody gets themselves${n > 2 ? ' or the same person as before' : ''}.</li>${n <= 2 ? '<li>With only 2 people there is just one possible result, so it stays the same.</li>' : ''}<li>Every envelope closes again. Participants open it to see their new recipient.</li><li>Old wishlist updates are cleared. Saved wishlists stay.</li></ul>`, '<button class="primary" data-act="redraw">Redraw</button>'); }
+  if (m.type === 'restart') { const n = e.members.length;
+    return box('Restart the event?', `<ul class="muted"><li>The draw is cancelled. Everyone's recipient is cleared and every envelope closes.</li><li>The event goes back to collecting. New people can join with the invitation link, and you can approve or remove people again.</li><li>Saved wishlists stay. You can change the gift limits again.</li><li>When you are ready, start a new draw.</li></ul>
+      <label for="rMax">Number of participants (now ${n} of ${e.max})</label><input id="rMax" type="number" min="${Math.max(2, n)}" max="200" value="${e.max}"><small>Raise this if you want to add more people.</small>`, '<button class="primary" data-act="restart">Restart</button>'); }
   if (m.type === 'end') return box(`End “${e.name}”?`, `<p class="muted">Participant accounts are one-time and only work for this event. Ending it closes all ${e.members.filter((x) => x.status === 'approved').length} accounts, and nobody can log in again. This cannot be undone.</p>`, '<button class="danger solid" data-act="end">End event</button>');
   return '';
 }

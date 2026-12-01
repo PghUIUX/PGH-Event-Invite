@@ -90,7 +90,7 @@ test('pending people cannot save a wishlist until approved; approval gives a num
   const { db } = setup();
   const { token, e } = await adminAndEvent(db);
   const pt = await join(db, e.code, 'Mei Ling');
-  const wish = [{ name: 'Mug', price: 20 }, { name: 'Book', price: 30 }];
+  const wish = [{ url: 'https://shop.test/Mug', desc: 'Mug' }, { url: 'https://shop.test/Book', desc: 'Book' }];
   await fail(db, 'PUT', '/api/me/wishlist', 409, { token: pt, body: { wish } });
   const id = (await ok(db, 'GET', `/api/admin/events/${e.id}`, { token })).members[0].id;
   const after = await ok(db, 'POST', `/api/admin/events/${e.id}/members/${id}/approve`, { token });
@@ -98,18 +98,27 @@ test('pending people cannot save a wishlist until approved; approval gives a num
   await ok(db, 'PUT', '/api/me/wishlist', { token: pt, body: { wish } });
 });
 
-test('wishlist rules: minimum, maximum, budget', async () => {
+test('wishlist rules: minimum, maximum, link and description', async () => {
   const { db } = setup();
   const { token, e } = await adminAndEvent(db);
   const pt = await join(db, e.code, 'Mei Ling');
   const id = (await ok(db, 'GET', `/api/admin/events/${e.id}`, { token })).members[0].id;
   await ok(db, 'POST', `/api/admin/events/${e.id}/members/${id}/approve`, { token });
-  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ name: 'One', price: 5 }] } });
-  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [1, 2, 3, 4].map((n) => ({ name: 'G' + n, price: 5 })) } });
-  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ name: 'A', price: 5 }, { name: 'B', price: 500 }] } });
-  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ name: '', price: 5 }, { name: 'B', price: 5 }] } });
-  const r = await ok(db, 'PUT', '/api/me/wishlist', { token: pt, body: { wish: [{ name: 'A', price: 5 }, { name: 'B', price: 99.5 }] } });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'https://shop.test/One', desc: 'One' }] } });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [1, 2, 3, 4].map((n) => ({ url: 'https://shop.test/g' + n, desc: 'G' + n })) } });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: '', desc: 'No link' }, { url: 'https://shop.test/B', desc: 'B' }] } });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'javascript:alert(1)', desc: 'XSS' }, { url: 'https://shop.test/B', desc: 'B' }] } });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'ftp://x.com/a', desc: 'ftp' }, { url: 'https://shop.test/B', desc: 'B' }] } });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'not a link', desc: 'spaces' }, { url: 'https://shop.test/B', desc: 'B' }] } });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'https://shop.test/a', desc: '' }, { url: 'https://shop.test/B', desc: 'B' }] } });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'https://shop.test/a', desc: 'x'.repeat(121) }, { url: 'https://shop.test/B', desc: 'B' }] } });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ url: 'https://shop.test/' + 'a'.repeat(500), desc: 'long' }, { url: 'https://shop.test/B', desc: 'B' }] } });
+  await fail(db, 'PUT', '/api/me/wishlist', 400, { token: pt, body: { wish: [{ desc: 'missing url' }, { url: 'https://shop.test/B', desc: 'B' }] } });
+  const r = await ok(db, 'PUT', '/api/me/wishlist', { token: pt, body: { wish: [{ url: 'https://shop.test/A', desc: 'A' }, { url: 'https://shop.test/B', desc: 'B' }] } });
   assert.equal(r.me.submitted, true);
+  // a link without https:// is accepted and tidied; items keep only url and description
+  const r2 = await ok(db, 'PUT', '/api/me/wishlist', { token: pt, body: { wish: [{ url: ' shop.test/mug ', desc: ' A   mug ', price: 5 }, { url: 'https://shop.test/B', desc: 'B' }] } });
+  assert.deepEqual(r2.me.wish[0], { url: 'https://shop.test/mug', desc: 'A mug' });
 });
 
 async function fullEvent(db, n = 4) {
@@ -124,7 +133,7 @@ async function fullEvent(db, n = 4) {
 test('draw does not need everyone to save; nobody draws themselves', async () => {
   const { db } = setup();
   const { token, e, tokens } = await fullEvent(db, 5);
-  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[0], body: { wish: [{ name: 'A', price: 5 }, { name: 'B', price: 5 }] } });
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[0], body: { wish: [{ url: 'https://shop.test/A', desc: 'A' }, { url: 'https://shop.test/B', desc: 'B' }] } });
   const d = await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
   const ids = d.members.map((m) => m.id);
   const targets = d.members.map((m) => m.target);
@@ -161,11 +170,11 @@ test('after the draw, saving a wishlist notifies the giver (not the recipient)',
   const me = members[idx].id;
   const giver = d.members.find((m) => m.target === me);
   const giverTok = tokens[members.findIndex((m) => m.id === giver.id)];
-  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[idx], body: { wish: [{ name: 'A', price: 5 }, { name: 'B', price: 5 }] } });
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[idx], body: { wish: [{ url: 'https://shop.test/A', desc: 'A' }, { url: 'https://shop.test/B', desc: 'B' }] } });
   const g = await ok(db, 'GET', '/api/me', { token: giverTok });
   assert.equal(g.me.notices.length, 1);
   assert.match(g.me.notices[0].text, /added their wishlist/);
-  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[idx], body: { wish: [{ name: 'A', price: 6 }, { name: 'B', price: 5 }] } });
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[idx], body: { wish: [{ url: 'https://shop.test/A', desc: 'A' }, { url: 'https://shop.test/B', desc: 'B' }] } });
   const g2 = await ok(db, 'GET', '/api/me', { token: giverTok });
   assert.equal(g2.me.notices.length, 2);
   assert.match(g2.me.notices[1].text, /updated their wishlist/);
@@ -179,7 +188,7 @@ test('after the draw, saving a wishlist notifies the giver (not the recipient)',
 test('closing wishlist editing blocks every save until reopened', async () => {
   const { db } = setup();
   const { token, e, tokens } = await fullEvent(db, 3);
-  const wish = [{ name: 'A', price: 5 }, { name: 'B', price: 5 }];
+  const wish = [{ url: 'https://shop.test/A', desc: 'A' }, { url: 'https://shop.test/B', desc: 'B' }];
   await ok(db, 'POST', `/api/admin/events/${e.id}/lock`, { token, body: { locked: true } });
   await fail(db, 'PUT', '/api/me/wishlist', 409, { token: tokens[0], body: { wish } });
   await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
@@ -191,8 +200,8 @@ test('closing wishlist editing blocks every save until reopened', async () => {
 test('changing settings: sent back to "not saved" when minimum is raised; max cannot go below saved', async () => {
   const { db } = setup();
   const { token, e, tokens } = await fullEvent(db, 3);
-  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[0], body: { wish: [{ name: 'A', price: 5 }, { name: 'B', price: 5 }] } });
-  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[1], body: { wish: [{ name: 'A', price: 5 }, { name: 'B', price: 5 }, { name: 'C', price: 5 }] } });
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[0], body: { wish: [{ url: 'https://shop.test/A', desc: 'A' }, { url: 'https://shop.test/B', desc: 'B' }] } });
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[1], body: { wish: [{ url: 'https://shop.test/A', desc: 'A' }, { url: 'https://shop.test/B', desc: 'B' }, { url: 'https://shop.test/C', desc: 'C' }] } });
   await fail(db, 'PATCH', `/api/admin/events/${e.id}/settings`, 400, { token, body: { wishMax: 2, wishMin: 1 } });
   const r = await ok(db, 'PATCH', `/api/admin/events/${e.id}/settings`, { token, body: { wishMax: 3, wishMin: 3 } });
   assert.equal(r.sentBack, 1);
@@ -201,27 +210,33 @@ test('changing settings: sent back to "not saved" when minimum is raised; max ca
   await fail(db, 'PATCH', `/api/admin/events/${e.id}/settings`, 409, { token, body: { wishMax: 3, wishMin: 2 } });
 });
 
-test('redraw gives new recipients, closes envelopes, and avoids repeats', async () => {
+test('restart undoes the draw, keeps wishlists, and lets new people join', async () => {
   const { db } = setup();
-  const { token, e, tokens } = await fullEvent(db, 4);
-  const d1 = await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  const { token, e, tokens } = await fullEvent(db, 3);
+  await fail(db, 'POST', `/api/admin/events/${e.id}/restart`, 409, { token }); // nothing to restart yet
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[0], body: { wish: [{ url: 'https://shop.test/a', desc: 'A' }, { url: 'https://shop.test/b', desc: 'B' }] } });
+  await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
   await ok(db, 'POST', '/api/me/envelope', { token: tokens[0] });
-  for (let i = 0; i < 20; i++) {
-    const prev = (await ok(db, 'GET', `/api/admin/events/${e.id}`, { token })).members.map((m) => m.target);
-    const d = await ok(db, 'POST', `/api/admin/events/${e.id}/redraw`, { token });
-    d.members.forEach((m, k) => { assert.notEqual(m.target, m.id); assert.notEqual(m.target, prev[k]); assert.equal(m.opened, false); });
-  }
+  await fail(db, 'POST', `/api/join/${e.code}/register`, 409, { body: { name: 'Late', passcode: '1234' } });
+  await fail(db, 'POST', `/api/admin/events/${e.id}/restart`, 400, { token, body: { max: 2 } }); // cannot go below current people
+  const r = await ok(db, 'POST', `/api/admin/events/${e.id}/restart`, { token, body: { max: 5 } });
+  assert.equal(r.drawn, false);
+  assert.equal(r.max, 5);
+  assert.equal(r.restarts, 1);
+  r.members.forEach((m) => { assert.equal(m.target, null); assert.equal(m.opened, false); });
   const me = await ok(db, 'GET', '/api/me', { token: tokens[0] });
   assert.equal(me.recipient, null);
+  assert.equal(me.event.drawn, false);
+  assert.equal(me.me.submitted, true); // wishlist kept
   assert.equal(me.me.notices.length, 1);
-  assert.equal(d1.redraws, 0);
-});
-
-test('two people: redraw still works (only one possible result)', async () => {
-  const { db } = setup();
-  const { token, e } = await fullEvent(db, 2);
-  await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
-  const d = await ok(db, 'POST', `/api/admin/events/${e.id}/redraw`, { token });
+  // new people can join and be approved, then a new draw includes them
+  const late = await join(db, e.code, 'Late One');
+  const view = await ok(db, 'GET', `/api/admin/events/${e.id}`, { token });
+  const lateId = view.members.find((m) => m.name === 'Late One').id;
+  await ok(db, 'POST', `/api/admin/events/${e.id}/members/${lateId}/approve`, { token });
+  const d = await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  assert.equal(d.drawn, true);
+  assert.equal(d.members.filter((m) => m.status === 'approved' && m.target).length, 4);
   d.members.forEach((m) => assert.notEqual(m.target, m.id));
 });
 
@@ -266,7 +281,7 @@ test('end event closes accounts; the link then says the event ended', async () =
   await fail(db, 'GET', '/api/me', 401, { token: tokens[0] });
   const r = await fail(db, 'POST', `/api/join/${e.code}/login`, 410, { body: { name: 'P1', passcode: '1234' } });
   assert.equal(r.state, 'ended');
-  await fail(db, 'POST', `/api/admin/events/${e.id}/redraw`, 409, { token });
+  await fail(db, 'POST', `/api/admin/events/${e.id}/restart`, 409, { token });
 });
 
 test('delete keeps data for 3 days with undo, then removes it for good', async () => {
@@ -352,6 +367,76 @@ test('backup: export then import restores events, and kicks participants out to 
   assert.equal(view.drawn, true);
   await ok(other, 'POST', `/api/join/${e.code}/login`, { body: { name: 'P1', passcode: '1234' } }); // passcodes survive the backup
   await fail(other, 'GET', '/api/admin/export', 401, { token: tokens[0] });
-  const m = await ok(other, 'POST', `/api/admin/events/${e.id}/redraw`, { token: t2 }); // ids keep working
-  assert.equal(m.redraws, 1);
+  const m = await ok(other, 'POST', `/api/admin/events/${e.id}/restart`, { token: t2 }); // ids keep working
+  assert.equal(m.restarts, 1);
+});
+
+test('super admin creates sub admins with an email and password', async () => {
+  const db = freshDb();
+  const e = { ADMIN_EMAIL: 'boss@pgh.test', ADMIN_PASSWORD: 'correct horse' };
+  const go = (method, path, body, token) => handle(db, { method, path, body, token, env: e, now: 1_700_000_000_000 });
+  const boss = (await go('POST', '/api/admin/login', { email: 'boss@pgh.test', password: 'correct horse' })).json.token;
+  assert.equal((await go('POST', '/api/admin/admins', { email: 'nope', password: 'helper-pass' }, boss)).status, 400);
+  assert.equal((await go('POST', '/api/admin/admins', { email: 'h@pgh.test', password: 'short' }, boss)).status, 400);
+  assert.equal((await go('POST', '/api/admin/admins', { email: 'BOSS@pgh.test', password: 'helper-pass' }, boss)).status, 409);
+  const made = await go('POST', '/api/admin/admins', { email: 'Helper@pgh.test', password: 'helper-pass' }, boss);
+  assert.equal(made.status, 200);
+  assert.deepEqual(made.json.admins.map((a) => [a.email, a.password]), [['helper@pgh.test', 'helper-pass']]);
+  assert.equal((await go('POST', '/api/admin/admins', { email: 'helper@pgh.test', password: 'other-pass1' }, boss)).status, 409);
+  assert.ok(!JSON.stringify(db.admins.map((a) => a.hash + a.salt)).includes('helper-pass'));
+  // the sub admin logs in with that email and password
+  assert.equal((await go('POST', '/api/admin/login', { email: 'helper@pgh.test', password: 'wrongwrong' })).status, 401);
+  const login = await go('POST', '/api/admin/login', { email: 'helper@pgh.test', password: 'helper-pass' });
+  assert.equal(login.status, 200);
+  const sub = login.json.token;
+  assert.equal((await go('GET', '/api/admin/events', null, sub)).json.owner, false);
+  assert.equal((await go('GET', '/api/admin/events', null, boss)).json.owner, true);
+  // sub admins cannot see or manage admins
+  assert.equal((await go('GET', '/api/admin/admins', null, sub)).status, 403);
+  assert.equal((await go('POST', '/api/admin/admins', { email: 'x@pgh.test', password: 'longenough' }, sub)).status, 403);
+  // changing the password logs them out and the old one stops working
+  const id = made.json.admins[0].id;
+  assert.equal((await go('PATCH', `/api/admin/admins/${id}`, { password: 'short' }, boss)).status, 400);
+  const changed = await go('PATCH', `/api/admin/admins/${id}`, { password: 'new-password' }, boss);
+  assert.equal(changed.json.admins[0].password, 'new-password');
+  assert.equal((await go('GET', '/api/admin/events', null, sub)).status, 401);
+  assert.equal((await go('POST', '/api/admin/login', { email: 'helper@pgh.test', password: 'helper-pass' })).status, 401);
+  const again = await go('POST', '/api/admin/login', { email: 'helper@pgh.test', password: 'new-password' });
+  assert.equal(again.status, 200);
+  // removing ends their access
+  await go('DELETE', `/api/admin/admins/${id}`, null, boss);
+  assert.equal((await go('GET', '/api/admin/events', null, again.json.token)).status, 401);
+  assert.equal((await go('POST', '/api/admin/login', { email: 'helper@pgh.test', password: 'new-password' })).status, 401);
+});
+
+test('sub admins have their own events; the super admin sees all and can remove them', async () => {
+  const db = freshDb();
+  const e = { ADMIN_EMAIL: 'boss@pgh.test', ADMIN_PASSWORD: 'correct horse' };
+  const go = (method, path, body, token) => handle(db, { method, path, body, token, env: e, now: 1_700_000_000_000 });
+  const ev = { max: 4, budget: 50, wishMax: 3, wishMin: 2 };
+  const boss = (await go('POST', '/api/admin/login', { email: 'boss@pgh.test', password: 'correct horse' })).json.token;
+  const sub = async (mail) => {
+    await go('POST', '/api/admin/admins', { email: mail, password: 'sub-password' }, boss);
+    return (await go('POST', '/api/admin/login', { email: mail, password: 'sub-password' })).json.token;
+  };
+  const a = await sub('a@pgh.test'), b = await sub('b@pgh.test');
+  const bossEv = (await go('POST', '/api/admin/events', { name: 'Boss party', ...ev }, boss)).json;
+  const aEv = (await go('POST', '/api/admin/events', { name: 'A party', ...ev }, a)).json;
+  const names = async (t) => (await go('GET', '/api/admin/events', null, t)).json.events.map((x) => x.name).sort();
+  assert.deepEqual(await names(a), ['A party']);
+  assert.deepEqual(await names(b), []);
+  assert.deepEqual(await names(boss), ['A party', 'Boss party']);
+  // others cannot open, change or delete someone else's event
+  assert.equal((await go('GET', `/api/admin/events/${aEv.id}`, null, b)).status, 404);
+  assert.equal((await go('GET', `/api/admin/events/${bossEv.id}`, null, a)).status, 404);
+  assert.equal((await go('DELETE', `/api/admin/events/${aEv.id}`, null, b)).status, 404);
+  assert.equal((await go('GET', `/api/admin/events/${aEv.id}`, null, boss)).status, 200);
+  // backup is super admin only
+  assert.equal((await go('GET', '/api/admin/export', null, a)).status, 403);
+  assert.equal((await go('GET', '/api/admin/export', null, boss)).status, 200);
+  // removing a sub admin keeps their events, which move to the super admin
+  const id = (await go('GET', '/api/admin/admins', null, boss)).json.admins.find((x) => x.email === 'a@pgh.test').id;
+  await go('DELETE', `/api/admin/admins/${id}`, null, boss);
+  assert.equal((await go('GET', '/api/admin/events', null, a)).status, 401);
+  assert.equal((await go('GET', `/api/admin/events/${aEv.id}`, null, boss)).json.name, 'A party');
 });

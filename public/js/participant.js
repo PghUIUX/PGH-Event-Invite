@@ -112,15 +112,27 @@ async function checkReset(manual) {
   } catch (e) { if (manual) S.err = e.message; }
   draw();
 }
+// One wishlist item: short description, then the link. Older items (name + price) still display.
+function giftBody(g) {
+  const title = g.desc || g.name || '';
+  let link = '';
+  if (g.url && /^https?:\/\//i.test(g.url)) {
+    let host = g.url; try { host = new URL(g.url).hostname.replace(/^www\./, ''); } catch { /* show the raw link */ }
+    link = '<br><a href="' + esc(g.url) + '" target="_blank" rel="noopener noreferrer"><small>🔗 ' + esc(host) + ' ↗</small></a>';
+  } else if (g.price) link = '<br><small>' + rm(g.price) + '</small>';
+  return '<b>' + esc(title) + '</b>' + link;
+}
 function addGift() {
-  const name = val('gName').trim(), price = Number(val('gPrice'));
+  const url = val('gUrl').trim(), desc = val('gDesc').trim().replace(/\s+/g, ' ');
   const max = S.info.wishMax;
   if (S.draft.length >= max) return;
-  if (!name) { S.err = 'Enter a gift name.'; return draw(); }
-  if (!(price > 0)) { S.err = 'Enter an estimated price.'; return draw(); }
-  if (price > S.info.budget) { S.err = `Over the budget of ${rm(S.info.budget)}. Pick something cheaper.`; return draw(); }
-  S.draft.push({ name, price: Math.round(price * 100) / 100 }); S.err = ''; draw();
-  document.getElementById('gName')?.focus();
+  if (!url) { S.err = 'Paste a link to the gift.'; return draw(); }
+  let u = null;
+  try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : 'https://' + url); } catch { /* checked below */ }
+  if (!u || !/^https?:$/.test(u.protocol) || !u.hostname.includes('.') || /\s/.test(url)) { S.err = 'That link does not look right. Paste the full web address.'; return draw(); }
+  if (!desc) { S.err = 'Add a short description, for example the size or colour.'; return draw(); }
+  S.draft.push({ url: u.href, desc }); S.err = ''; draw();
+  document.getElementById('gUrl')?.focus();
 }
 async function openEnvelope() {
   S.busy = true; S.reveal = 'opening'; draw();
@@ -199,9 +211,9 @@ function wishView() {
   return `${head('Hi ' + esc(me.name))}
     <div class="card flat" style="margin-top:14px;padding:14px"><h3>My wishlist (${d.length}/${N})</h3>
     <p class="muted"><small>Add at least ${min} and up to ${N} ${gs} you would love. Your Secret Santa will pick from these.</small></p>
-    ${d.map((g, i) => `<div class="gift"><div class="row"><span class="n">${medal(i)}</span><div class="grow"><b>${esc(g.name)}</b><br><small>${rm(g.price)}</small></div><button class="danger sm" data-act="del-gift" data-i="${i}">Remove</button></div></div>`).join('')}
-    ${full ? '' : `<form data-act="add-gift"><label for="gName">Gift name</label><input id="gName" maxlength="80" placeholder="e.g. Coffee tumbler">
-      <label for="gPrice">Price (RM)</label><input id="gPrice" type="number" min="1" step="0.01">${errBox()}<button class="block" type="submit">+ Add gift</button></form>`}
+    ${d.map((g, i) => `<div class="gift"><div class="row"><span class="n">${medal(i)}</span><div class="grow">${giftBody(g)}</div><button class="danger sm" data-act="del-gift" data-i="${i}">Remove</button></div></div>`).join('')}
+    ${full ? '' : `<form data-act="add-gift"><label for="gUrl">Link to the gift</label><input id="gUrl" type="text" inputmode="url" maxlength="500" placeholder="https://shopee.com.my/..." autocomplete="off">
+      <label for="gDesc">Short description</label><input id="gDesc" maxlength="120" placeholder="e.g. Coffee tumbler, black, 500ml">${errBox()}<button class="block" type="submit">+ Add gift</button></form>`}
     ${full && S.err ? errBox() : ''}</div>
     <button class="primary block" ${d.length >= min && !S.busy ? '' : 'disabled'} data-act="save">Save</button>
     ${d.length < min ? `<p class="center"><small>Add ${min - d.length} more gift${min - d.length > 1 ? 's' : ''} to save.</small></p>` : ''}
@@ -212,7 +224,7 @@ function waitView() {
   const { me, info } = S;
   return `${head('Hi ' + esc(me.name))}<div class="center" style="padding:6px 0 14px"><div class="big">✓</div><h2 style="margin-top:10px">Wishlist saved</h2>
     <p class="muted">You can still change it until the admin closes wishlist editing.</p></div>
-    <div class="card flat" style="padding:12px;margin-top:10px"><b>Your wishlist</b>${me.wish.map((g, i) => `<div class="row" style="margin-top:6px"><span>${medal(i)}</span><span class="grow">${esc(g.name)}</span><small>${rm(g.price)}</small></div>`).join('')}</div>
+    <div class="card flat" style="padding:12px;margin-top:10px"><b>Your wishlist</b>${me.wish.map((g, i) => `<div class="row" style="margin-top:6px"><span>${medal(i)}</span><span class="grow">${giftBody(g)}</span></div>`).join('')}</div>
     ${info.wishLocked ? '' : '<p class="center" style="margin-top:12px"><button class="primary" data-act="edit">Edit my wishlist</button></p>'}${logoutBtn}`;
 }
 function resultView() {
@@ -225,9 +237,9 @@ function resultView() {
   return `${head('Draw complete')}${notices}
     <div class="center"><small>YOU ARE GIVING A GIFT TO</small><h1 style="font-size:32px;margin:4px 0 2px">${esc(t ? t.name : '')}</h1><small>Budget up to ${rm(info.budget)}</small></div>
     <div class="card flat gift other" style="margin-top:14px;padding:12px;border-style:solid"><h3>${esc(t ? t.name : '')}'s wishlist</h3>
-      ${t && t.wish.length ? t.wish.map((g, i) => `<div class="gift"><div class="row"><span class="n">${medal(i)}</span><div class="grow"><b>${esc(g.name)}</b><br><small>${rm(g.price)}</small></div></div></div>`).join('') : '<p class="muted"><small>No wishlist yet. You will get an update when they save one.</small></p>'}</div>
+      ${t && t.wish.length ? t.wish.map((g, i) => `<div class="gift"><div class="row"><span class="n">${medal(i)}</span><div class="grow">${giftBody(g)}</div></div></div>`).join('') : '<p class="muted"><small>No wishlist yet. You will get an update when they save one.</small></p>'}</div>
     <div class="card flat" style="padding:12px;margin-top:10px"><div class="row"><b class="grow">My wishlist</b>${info.wishLocked ? '<span class="pill">Editing closed</span>' : `<button class="sm" data-act="edit">${me.wish.length ? 'Edit' : 'Add wishlist'}</button>`}</div>
       ${S.flash ? `<p class="note g" style="margin-top:8px">${esc(S.flash)}</p>` : ''}
-      ${me.wish.length ? me.wish.map((g, i) => `<div class="row" style="margin-top:6px"><span>${medal(i)}</span><span class="grow">${esc(g.name)}</span><small>${rm(g.price)}</small></div>`).join('') : '<p class="muted"><small>You have not saved a wishlist yet.</small></p>'}</div>
+      ${me.wish.length ? me.wish.map((g, i) => `<div class="row" style="margin-top:6px"><span>${medal(i)}</span><span class="grow">${giftBody(g)}</span></div>`).join('') : '<p class="muted"><small>You have not saved a wishlist yet.</small></p>'}</div>
     <p class="note g" style="margin-top:10px">Keep it secret. Nobody, including ${esc(t ? t.name : 'them')}, knows who is gifting to them.</p>${logoutBtn}`;
 }

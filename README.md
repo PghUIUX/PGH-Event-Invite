@@ -30,7 +30,7 @@ GitHub Pages is not used any more. If you turned it on earlier, switch it off un
 
 | Who | What they can do |
 |---|---|
-| **Admin** (`#/admin`) | Create events, copy the invitation link, approve or reject people, set the gift limits, close or reopen wishlist editing, run the draw and redraw, see who gives to whom, end or delete an event (3-day undo), export or import a JSON backup. |
+| **Admin** (`#/admin`) | Create events, copy the invitation link, approve or reject people, set the gift limits, close or reopen wishlist editing, run the draw and restart it (to add more people), see who gives to whom, end or delete an event (3-day undo), export or import a JSON backup. |
 | **Participant** (invitation link) | Join only through the link. After approval, save a wishlist (up to the admin's maximum, at least the minimum). After the draw, open the envelope, and keep editing the wishlist until the admin closes editing. Each save sends an update to the person gifting to them. |
 
 Accounts are one-time: they work only for the event whose link was used, and they close when the admin ends the event.
@@ -61,4 +61,4 @@ npm test       # runs the tests
 
 - Live push updates. Screens refresh when you press Refresh, when you return to the tab, and every 20 to 45 seconds.
 - Email or WhatsApp notifications.
-- Removing someone after the draw. Redraw is available, but a person who drops out after the draw cannot be removed.
+- Removing someone after the draw. Restart cancels the draw so people can be added or removed, then you draw again.

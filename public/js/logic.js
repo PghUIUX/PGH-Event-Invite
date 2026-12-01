@@ -6,7 +6,7 @@ const DAY = 864e5;
 const MIN = 6e4;
 const enc = new TextEncoder();
 
-export const freshDb = () => ({ v: 1, events: [], sessions: {}, nextEvent: 1, nextMember: 1, adminFails: { n: 0, until: 0 } });
+export const freshDb = () => ({ v: 1, events: [], sessions: {}, admins: [], nextEvent: 1, nextMember: 1, adminFails: { n: 0, until: 0 } });
 
 /* ---------- small helpers ---------- */
 class HttpError extends Error {
@@ -64,6 +64,16 @@ const passcode = (v) => {
 };
 const nameKey = (s) => s.trim().replace(/\s+/g, ' ').normalize('NFKC').toLowerCase();
 
+// A wishlist item is a web link plus a short description. Only http(s) links are accepted ("shop.com/x" gets https://).
+const giftUrl = (v) => {
+  const raw = typeof v === 'string' ? v.trim() : '';
+  if (!raw) bad('Add a link to the gift.');
+  let u;
+  try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : 'https://' + raw); } catch { bad('That link does not look right. Paste the full web address.'); }
+  if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.') || /\s/.test(raw)) bad('That link does not look right. Paste the full web address.');
+  if (u.href.length > 500) bad('That link is too long (500 characters at most).');
+  return u.href;
+};
 const minReq = (e) => Math.min(e.wishMin || 1, e.wishMax);
 const approvedOf = (e) => e.members.filter((m) => m.status === 'approved');
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 4) || 'evt';
@@ -98,7 +108,7 @@ const adminMember = (m) => ({
 const adminEvent = (e) => ({
   id: e.id, name: e.name, desc: e.desc, max: e.max, budget: e.budget, wishMax: e.wishMax, wishMin: minReq(e),
   code: e.code, drawn: !!e.drawn, ended: !!e.ended, wishLocked: !!e.wishLocked, sealCode: e.sealCode || null,
-  redraws: e.redraws || 0, members: e.members.map(adminMember),
+  restarts: e.restarts || 0, members: e.members.map(adminMember),
 });
 const summary = (e) => {
   const a = approvedOf(e);
@@ -153,6 +163,7 @@ function session(c, role) {
 // and the "create the admin" screen is switched off (env.NO_SETUP), so nobody can claim the admin account.
 // For a quick local try-out without secrets, the first visitor can create the admin instead.
 const hasAdmin = (c) => !!((c.env.ADMIN_EMAIL && c.env.ADMIN_PASSWORD) || c.db.admin);
+// Sub admins are created by the super admin (the ADMIN_EMAIL login) with an email and password. They cannot manage other admins.
 route('GET', '/api/admin/status', (c) => ({ configured: hasAdmin(c), canSetup: !c.env.NO_SETUP && !hasAdmin(c) }));
 route('POST', '/api/admin/setup', async (c) => {
   if (c.env.NO_SETUP) bad('Admin setup is turned off. Add ADMIN_EMAIL and ADMIN_PASSWORD as secrets on the server.', 403);
@@ -163,7 +174,7 @@ route('POST', '/api/admin/setup', async (c) => {
   if (pw.length < 8 || pw.length > 100) bad('Password must be 8 to 100 characters.');
   const salt = rnd(8);
   c.db.admin = { email: await sha(email), salt, hash: await sha(salt + pw) };
-  return { token: newSession(c.db, { role: 'admin' }, 12 * 60 * MIN, c.now) };
+  return { token: newSession(c.db, { role: 'admin', owner: true },12 * 60 * MIN, c.now) };
 });
 route('POST', '/api/admin/login', async (c) => {
   if (!hasAdmin(c)) bad('Create the admin account first.', 503);
@@ -179,24 +190,68 @@ route('POST', '/api/admin/login', async (c) => {
     okMail = same(mail, c.db.admin.email);
     okPass = same(await sha(c.db.admin.salt + pass), c.db.admin.hash);
   }
-  if (!(okMail && okPass)) {
+  const owner = okMail && okPass;
+  const extra = owner ? null : (c.db.admins || []).find((a) => same(a.emailHash, mail));
+  const okExtra = !!extra && same(await sha(extra.salt + pass), extra.hash);
+  if (!owner && !okExtra) {
     if (++f.n >= 10) { f.n = 0; f.until = c.now + 10 * MIN; }
     bad('Email or password is wrong.', 401);
   }
   f.n = 0;
-  return { token: newSession(c.db, { role: 'admin' }, 12 * 60 * MIN, c.now) };
+  return { token: newSession(c.db, { role: 'admin', owner, adminId: extra ? extra.id : null }, 12 * 60 * MIN, c.now) };
 });
 route('POST', '/api/admin/logout', (c) => { delete c.db.sessions[c.token]; });
+
+/* sub admins */
+const owner = (c) => { if (!session(c, 'admin').owner) bad('Only the super admin can manage admins.', 403); };
+// The super admin chooses each sub admin's email and password. The password is also kept readable so
+// the super admin can see it in the list; it is never sent to anyone else. Login checks the salted hash.
+const adminsView = (db) => ({
+  admins: (db.admins || []).map((a) => ({ id: a.id, email: a.email, password: a.plain || '', createdAt: a.createdAt })),
+});
+route('GET', '/api/admin/admins', (c) => { owner(c); return adminsView(c.db); });
+route('POST', '/api/admin/admins', async (c) => {
+  owner(c);
+  const email = text(c.body.email, 120, 'Email').toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email)) bad('Enter a valid email address.');
+  const pw = String(c.body.password || '');
+  if (pw.length < 8 || pw.length > 100) bad('Password must be 8 to 100 characters.');
+  const eh = await sha(email);
+  const ownerMail = c.env.ADMIN_EMAIL ? await sha(c.env.ADMIN_EMAIL.trim().toLowerCase()) : c.db.admin && c.db.admin.email;
+  c.db.admins ||= []; c.db.nextAdmin ||= 1;
+  if (eh === ownerMail || c.db.admins.some((a) => a.emailHash === eh)) bad('That email already has an admin account.', 409);
+  const salt = rnd(8);
+  c.db.admins.push({ id: c.db.nextAdmin++, email, emailHash: eh, salt, hash: await sha(salt + pw), plain: pw, createdAt: c.now });
+  return adminsView(c.db);
+});
+route('PATCH', '/api/admin/admins/:aid', async (c) => {
+  owner(c);
+  const a = (c.db.admins || []).find((x) => x.id === Number(c.p.aid));
+  if (!a) bad('Sub admin not found.', 404);
+  const pw = String(c.body.password || '');
+  if (pw.length < 8 || pw.length > 100) bad('Password must be 8 to 100 characters.');
+  a.salt = rnd(8); a.hash = await sha(a.salt + pw); a.plain = pw;
+  for (const t of Object.keys(c.db.sessions)) if (c.db.sessions[t].adminId === a.id) delete c.db.sessions[t]; // must log in again
+  return adminsView(c.db);
+});
+route('DELETE', '/api/admin/admins/:aid', (c) => {
+  owner(c);
+  const id = Number(c.p.aid);
+  c.db.admins = (c.db.admins || []).filter((a) => a.id !== id);
+  for (const e of c.db.events) if (e.ownerId === id) e.ownerId = null; // their events move to the super admin, nothing is lost
+  for (const t of Object.keys(c.db.sessions)) if (c.db.sessions[t].adminId === id) delete c.db.sessions[t]; // signed out at once
+  return adminsView(c.db);
+});
 
 const admin = (c) => session(c, 'admin');
 
 // Backup: everything the admin manages, as one JSON file.
 route('GET', '/api/admin/export', (c) => {
-  admin(c);
+  owner(c);
   return { v: 1, events: c.db.events, nextEvent: c.db.nextEvent, nextMember: c.db.nextMember };
 });
 route('POST', '/api/admin/import', (c) => {
-  admin(c);
+  owner(c);
   const d = c.body.data;
   const ok = d && d.v === 1 && Array.isArray(d.events) && d.events.every((e) => e && typeof e.name === 'string' && typeof e.code === 'string' && Array.isArray(e.members) && Number.isInteger(e.id));
   if (!ok) bad('That file is not a gift exchange backup.');
@@ -206,10 +261,12 @@ route('POST', '/api/admin/import', (c) => {
   for (const [t, s] of Object.entries(c.db.sessions)) if (s.role === 'member') delete c.db.sessions[t];
   return { ok: true, events: c.db.events.length };
 });
+// The super admin sees every event. A sub admin sees only the events they created.
+const mine = (s, e) => !!s.owner || (s.adminId != null && e.ownerId === s.adminId);
 function ev(c) {
-  admin(c);
+  const s = admin(c);
   const e = c.db.events.find((x) => x.id === Number(c.p.id));
-  if (!e) bad('Event not found.', 404);
+  if (!e || !mine(s, e)) bad('Event not found.', 404);
   return e;
 }
 function liveEv(c) {
@@ -219,15 +276,18 @@ function liveEv(c) {
 }
 
 route('GET', '/api/admin/events', (c) => {
-  admin(c);
+  const s = admin(c);
+  const all = c.db.events.filter((e) => mine(s, e));
+  const by = (e) => (e.ownerId == null ? 'Super admin' : ((c.db.admins || []).find((a) => a.id === e.ownerId) || {}).email || 'Removed admin');
   return {
-    events: c.db.events.filter((e) => !e.deletedAt).map(summary),
-    trash: c.db.events.filter((e) => e.deletedAt).map((e) => ({ id: e.id, name: e.name, members: e.members.length, deletedAt: e.deletedAt, purgeAt: e.deletedAt + 3 * DAY })),
+    events: all.filter((e) => !e.deletedAt).map((e) => ({ ...summary(e), by: by(e) })),
+    trash: all.filter((e) => e.deletedAt).map((e) => ({ id: e.id, name: e.name, members: e.members.length, deletedAt: e.deletedAt, purgeAt: e.deletedAt + 3 * DAY })),
     now: c.now,
+    owner: !!s.owner,
   };
 });
 route('POST', '/api/admin/events', (c) => {
-  admin(c);
+  const s = admin(c);
   const b = c.body;
   const name = text(b.name, 80, 'Event name');
   const desc = typeof b.desc === 'string' ? b.desc.trim().slice(0, 120) : '';
@@ -237,7 +297,7 @@ route('POST', '/api/admin/events', (c) => {
   const wishMin = whole(b.wishMin, 1, wishMax, 'Minimum gifts to save');
   let code;
   do { code = `${slug(name)}-${rnd(2)}`; } while (c.db.events.some((e) => e.code === code));
-  const e = { id: c.db.nextEvent++, name, desc, max, budget, wishMax, wishMin, code, drawn: false, ended: false, wishLocked: false, seq: 0, createdAt: c.now, members: [] };
+  const e = { id: c.db.nextEvent++, name, desc, max, budget, wishMax, wishMin, code, drawn: false, ended: false, wishLocked: false, seq: 0, createdAt: c.now, members: [], ownerId: s.adminId ?? null };
   c.db.events.unshift(e);
   return adminEvent(e);
 });
@@ -310,18 +370,22 @@ route('POST', '/api/admin/events/:id/draw', (c) => {
   e.sealCode = rnd(2).toUpperCase();
   return adminEvent(e);
 });
-route('POST', '/api/admin/events/:id/redraw', (c) => {
+// Restart: undo the draw so the event is back to collecting. Everyone's recipient is cleared, saved wishlists stay,
+// and new people can join or be approved again. The admin may raise the participant limit to make room.
+route('POST', '/api/admin/events/:id/restart', (c) => {
   const e = liveEv(c);
-  if (!e.drawn || e.ended) bad('There is no active draw to redo.', 409);
-  const a = approvedOf(e);
-  const prev = Object.fromEntries(a.map((m) => [m.id, m.target]));
-  const r = derange(a.map((m) => m.id), prev);
-  a.forEach((m, i) => {
-    m.target = r[i]; m.opened = false; m.notices = [];
-    note(m, 'The admin redrew the names. You have a new recipient.', c.now);
-  });
-  e.redraws = (e.redraws || 0) + 1;
-  e.sealCode = rnd(2).toUpperCase();
+  if (!e.drawn || e.ended) bad('There is no draw to restart.', 409);
+  if (c.body.max !== undefined && c.body.max !== '') {
+    const max = whole(c.body.max, 2, 200, 'Number of participants');
+    if (max < e.members.length) bad(`There are already ${e.members.length} people in this event. Choose ${e.members.length} or more.`);
+    e.max = max;
+  }
+  for (const m of e.members) {
+    m.target = null; m.opened = false;
+    if (m.status === 'approved') { m.notices = []; note(m, 'The admin restarted the event. A new draw will be done later.', c.now); }
+  }
+  e.drawn = false; e.sealCode = null;
+  e.restarts = (e.restarts || 0) + 1;
   return adminEvent(e);
 });
 route('POST', '/api/admin/events/:id/end', (c) => {
@@ -426,7 +490,7 @@ route('PUT', '/api/me/wishlist', (c) => {
   if (!Array.isArray(list)) bad('Wishlist is required.');
   if (list.length < minReq(e)) bad(`Add at least ${minReq(e)} gift${minReq(e) > 1 ? 's' : ''} to save.`);
   if (list.length > e.wishMax) bad(`You can add at most ${e.wishMax} gift${e.wishMax > 1 ? 's' : ''}.`);
-  const wish = list.map((g) => ({ name: text(g && g.name, 80, 'Gift name'), price: money(g && g.price, e.budget, `Price (budget is ${e.budget})`) }));
+  const wish = list.map((g) => ({ url: giftUrl(g && g.url), desc: text(g && g.desc, 120, 'Short description') }));
   const first = m.wish.length === 0;
   m.wish = wish; m.submitted = true;
   if (e.drawn) {
