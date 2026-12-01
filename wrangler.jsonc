@@ -15,6 +15,14 @@
   "durable_objects": {
     "bindings": [{ "name": "HUB", "class_name": "Hub" }]
   },
+  
+  
+  "vars": {
+    "ADMIN_EMAIL": "admin@local.com",
+    "ADMIN_PASSWORD": "admin123"
+  },
+
+
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
 
   "workers_dev": true,
