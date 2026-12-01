@@ -149,11 +149,13 @@ function session(c, role) {
 }
 
 /* ---------- admin ---------- */
-// The admin account is created on first use and stored (hashed) with the rest of the data.
-// `env.ADMIN_EMAIL` / `env.ADMIN_PASSWORD` can override it when the rules run on a server.
+// On the live server the admin email and password come from secrets (env.ADMIN_EMAIL / env.ADMIN_PASSWORD)
+// and the "create the admin" screen is switched off (env.NO_SETUP), so nobody can claim the admin account.
+// For a quick local try-out without secrets, the first visitor can create the admin instead.
 const hasAdmin = (c) => !!((c.env.ADMIN_EMAIL && c.env.ADMIN_PASSWORD) || c.db.admin);
-route('GET', '/api/admin/status', (c) => ({ configured: hasAdmin(c) }));
+route('GET', '/api/admin/status', (c) => ({ configured: hasAdmin(c), canSetup: !c.env.NO_SETUP && !hasAdmin(c) }));
 route('POST', '/api/admin/setup', async (c) => {
+  if (c.env.NO_SETUP) bad('Admin setup is turned off. Add ADMIN_EMAIL and ADMIN_PASSWORD as secrets on the server.', 403);
   if (hasAdmin(c)) bad('An admin account already exists.', 409);
   const email = text(c.body.email, 120, 'Email').toLowerCase();
   if (!/^\S+@\S+\.\S+$/.test(email)) bad('Enter a valid email address.');
@@ -187,6 +189,23 @@ route('POST', '/api/admin/login', async (c) => {
 route('POST', '/api/admin/logout', (c) => { delete c.db.sessions[c.token]; });
 
 const admin = (c) => session(c, 'admin');
+
+// Backup: everything the admin manages, as one JSON file.
+route('GET', '/api/admin/export', (c) => {
+  admin(c);
+  return { v: 1, events: c.db.events, nextEvent: c.db.nextEvent, nextMember: c.db.nextMember };
+});
+route('POST', '/api/admin/import', (c) => {
+  admin(c);
+  const d = c.body.data;
+  const ok = d && d.v === 1 && Array.isArray(d.events) && d.events.every((e) => e && typeof e.name === 'string' && typeof e.code === 'string' && Array.isArray(e.members) && Number.isInteger(e.id));
+  if (!ok) bad('That file is not a gift exchange backup.');
+  c.db.events = d.events;
+  c.db.nextEvent = Math.max(Number(d.nextEvent) || 1, ...d.events.map((e) => e.id + 1));
+  c.db.nextMember = Math.max(Number(d.nextMember) || 1, ...d.events.flatMap((e) => e.members.map((m) => m.id + 1)), 1);
+  for (const [t, s] of Object.entries(c.db.sessions)) if (s.role === 'member') delete c.db.sessions[t];
+  return { ok: true, events: c.db.events.length };
+});
 function ev(c) {
   admin(c);
   const e = c.db.events.find((x) => x.id === Number(c.p.id));

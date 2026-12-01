@@ -1,0 +1,25 @@
+{
+  // The name must match the Worker name in the Cloudflare dashboard (Workers & Pages).
+  "name": "pgh-event-invite",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-01-01",
+
+  // The website files. Requests for /api/* go to the Worker first; everything else is served from here.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // The JSON data store (one Durable Object).
+  "durable_objects": {
+    "bindings": [{ "name": "HUB", "class_name": "Hub" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+
+  "workers_dev": true,
+  "preview_urls": false
+
+  // Secrets are NOT stored here. In the dashboard open this Worker > Settings > Variables and Secrets
+  // and add two secrets: ADMIN_EMAIL and ADMIN_PASSWORD.
+}

@@ -41,8 +41,6 @@ app.addEventListener('keydown', (e) => {
 });
 addEventListener('keydown', (e) => { if (e.key === 'Escape') cur?.act?.('escape', document.body, e); });
 
-// Another tab in this browser changed the data: refresh what is on screen.
-addEventListener('storage', (e) => { if (e.key === 'gx-db-v1') cur?.external?.(); });
 // A tab that was in the background catches up as soon as it is shown again.
 document.addEventListener('visibilitychange', () => { if (!document.hidden) cur?.external?.(); });
 

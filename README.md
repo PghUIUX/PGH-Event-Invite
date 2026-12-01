@@ -1,70 +1,64 @@
 # PGH Event Invite
 
-Secret-santa style gift exchange for a team or project. The admin creates an event and gets an invitation link. People register with a name and a 4-digit passcode, the admin approves them, everyone saves a short wishlist, and the admin runs the draw. Each person then opens an envelope that shows who they give to and that person's wishlist.
+Secret-santa style gift exchange for a team or project. The admin creates an event and gets an invitation link. People open the link on their own phones, register with a name and a 4-digit passcode, and the admin approves them. Everyone saves a short wishlist, the admin runs the draw, and each person opens an envelope that shows who they give to and that person's wishlist.
 
-It is a plain static website. There is no server and no database: the app keeps all its data as one JSON document in the browser (`localStorage`), and you can export that JSON as a backup file.
+One Cloudflare Worker serves the website and stores all the data as JSON. There is no separate database to set up.
 
-## Read this first: the data lives in one browser
+```
+public/   the website (plain HTML, CSS, JavaScript; no build step)
+worker/   the Cloudflare Worker: serves /public and the data API
+```
 
-Because there is no server, the data exists only in the browser where the event was created.
+## Put it online (Cloudflare, free)
 
-- The admin and the participants must use **the same browser on the same computer or phone** (for example a shared laptop or tablet at an event, or one phone passed around). Each person opens the invitation link in their own tab.
-- Someone on a different phone or computer opens the same website but sees **empty data**. They cannot join the admin's event.
-- Clearing the browser's site data deletes everything. Use **Export data** now and then, and **Import** to restore.
-- This is built for trust, not secrecy. The pairings are stored as plain JSON in the browser, so anyone on that browser who opens the developer tools can read them.
+1. **Push this repo to GitHub** (GitHub Desktop: commit, then Push).
+2. **Cloudflare dashboard > Workers & Pages > Create > Import a repository**, pick this repo.
+   - The Worker name must be `pgh-event-invite` (it is set in `wrangler.jsonc`). If your Worker has another name, change `"name"` in `wrangler.jsonc` to match, or the build will stop with a name mismatch.
+   - Leave the build command empty. The deploy command is `npx wrangler deploy`.
+3. **Add the admin login as secrets.** Open the Worker > **Settings > Variables and Secrets > Add**, type **Secret**:
+   - `ADMIN_EMAIL` = the email you will log in with
+   - `ADMIN_PASSWORD` = a long password
+4. Open `https://pgh-event-invite.YOUR-NAME.workers.dev/#/admin` (the exact address is shown on the Worker page) and log in.
 
-If you need people to join from their own phones, the data has to live on a server. That is a bigger change.
+Invitation links look like `https://pgh-event-invite.YOUR-NAME.workers.dev/#/join/year-0081` and open on any phone.
+
+Every push to `main` redeploys automatically. The data is kept between deploys.
+
+GitHub Pages is not used any more. If you turned it on earlier, switch it off under Settings > Pages.
 
 ## How it works
 
 | Who | What they can do |
 |---|---|
-| **Admin** (`#/admin`) | Create the admin account on first use. Create events, copy the invitation link, approve or reject people, set the gift limits, close or reopen wishlist editing, run the draw and redraw, see who gives to whom, end or delete an event (3-day undo), export or import a backup. |
+| **Admin** (`#/admin`) | Create events, copy the invitation link, approve or reject people, set the gift limits, close or reopen wishlist editing, run the draw and redraw, see who gives to whom, end or delete an event (3-day undo), export or import a JSON backup. |
 | **Participant** (invitation link) | Join only through the link. After approval, save a wishlist (up to the admin's maximum, at least the minimum). After the draw, open the envelope, and keep editing the wishlist until the admin closes editing. Each save sends an update to the person gifting to them. |
 
 Accounts are one-time: they work only for the event whose link was used, and they close when the admin ends the event.
 
-Invitation links look like `https://YOUR-USER.github.io/PGH-Event-Invite/#/join/year-0081`.
+## Data and security
 
-## Put it online with GitHub Pages
-
-1. Push this repo to GitHub (the files are at the top level, with `index.html` in the root).
-2. **Settings > Pages**.
-3. Under **Build and deployment**, set **Source** to **Deploy from a branch**, branch **main**, folder **/ (root)**, then Save.
-4. After a minute the site is at `https://YOUR-USER.github.io/PGH-Event-Invite/`. Open `.../#/admin` to create the admin account.
-
-On a free GitHub account the repository has to be public for Pages to work. The code contains no passwords. The admin account you create is stored (hashed) only in your browser.
+- **JSON data store.** All data is JSON in one Durable Object, which handles one request at a time, so two people saving together never overwrite each other. Each event is its own JSON document.
+- **Backup.** Admin > Events > **Export data** downloads everything as one JSON file. **Import** restores it. Keep the file private: it contains passcode hashes.
+- **Admin login** comes from the two secrets above, not from the code. The "create the admin" screen is switched off on the live server, so nobody can claim the admin account. After 10 wrong tries the admin login pauses for 10 minutes.
+- **Passcodes** are salted and hashed, never stored or shown in plain text. A person is locked out for 15 minutes after 5 wrong tries.
+- **Forgot passcode** needs the admin's approval and a one-time token kept by the person who asked.
+- **Secrecy of the draw.** The server only sends a person their recipient after they open the envelope. Only the admin sees the full pairings.
+- All text shown is HTML-escaped, and the page has a Content Security Policy.
+- The free Cloudflare plan is plenty for team use.
 
 ## Try it on your computer
 
-Needs Node 20 or newer.
+Needs Node 20 or newer. No install step.
 
 ```bash
-npm start      # then open http://localhost:8080
-npm test       # runs the rules tests
+npm start      # open http://localhost:8080  (admin: admin@example.com / admin123)
+npm test       # runs the tests
 ```
 
-Opening `index.html` by double-clicking will not work, because browsers block JavaScript modules from `file://`. Use `npm start`.
+`npm start` is a small local server that keeps data in `dev-data.json`. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` first to use your own admin login. To test with phones on the same Wi-Fi, open `http://YOUR-COMPUTER-IP:8080` on the phone.
 
-## How the data is stored
+## Not included
 
-- All rules live in `js/logic.js`. It takes the data and a request (for example "approve this person") and returns the new data. It has no browser code in it, so it is tested with `npm test`.
-- `js/api.js` loads the JSON from `localStorage`, runs a rule, and saves it back. A browser lock (`navigator.locks`) stops two tabs from saving at the same moment.
-- Passcodes and the admin password are salted and hashed, never stored in plain text. A person is locked out for 15 minutes after 5 wrong passcodes.
-- **Forgot passcode** needs the admin's approval and a one-time token kept by the person who asked.
-- The server-style safety checks still apply in the code: the recipient is only revealed after the person opens the envelope, and all text shown is HTML-escaped.
-- **Forgot the admin password?** It cannot be recovered. On the login screen, "Forgot password?" lets you erase everything and start again.
-
-## Files
-
-```
-index.html        the page
-css/app.css       styles
-js/main.js        routing
-js/admin.js       admin screens
-js/participant.js participant screens
-js/api.js         saves and loads the JSON, backup export/import
-js/logic.js       all the rules
-test/             automated tests
-tools/serve.js    tiny local web server
-```
+- Live push updates. Screens refresh when you press Refresh, when you return to the tab, and every 20 to 45 seconds.
+- Email or WhatsApp notifications.
+- Removing someone after the draw. Redraw is available, but a person who drops out after the draw cannot be removed.

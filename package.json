@@ -1,12 +1,13 @@
 {
   "name": "pgh-event-invite",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Gift exchange (secret santa) for teams and projects. A static website: no server, data saved as JSON in the browser.",
+  "description": "Gift exchange (secret santa) for teams and projects. One Cloudflare Worker serves the website and stores all data as JSON.",
   "scripts": {
-    "start": "node tools/serve.js",
-    "test": "node --test test/"
+    "start": "node tools/dev-server.js",
+    "test": "node --test test/",
+    "deploy": "npx wrangler deploy"
   },
   "engines": { "node": ">=20" }
 }

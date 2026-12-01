@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handle, freshDb } from '../js/logic.js';
+import { handle, freshDb } from '../public/js/logic.js';
 
 const env = { ADMIN_EMAIL: 'boss@pgh.test', ADMIN_PASSWORD: 'correct horse' };
 let clock = 1_700_000_000_000;
@@ -321,4 +321,37 @@ test('first-time admin setup: create once, then log in with it (no server secret
   assert.ok(!JSON.stringify(db).includes('a good password'));
   assert.equal((await noEnv('POST', '/api/admin/login', { email: 'boss@pgh.test', password: 'wrong password' })).status, 401);
   assert.equal((await noEnv('POST', '/api/admin/login', { email: 'BOSS@pgh.test', password: 'a good password' })).status, 200);
+});
+
+test('on the live server admin setup is switched off, so nobody can claim the admin account', async () => {
+  const db = freshDb();
+  const live = { NO_SETUP: true };
+  const st = await handle(db, { method: 'GET', path: '/api/admin/status', env: live, now: clock });
+  assert.deepEqual(st.json, { configured: false, canSetup: false });
+  const r = await handle(db, { method: 'POST', path: '/api/admin/setup', body: { email: 'evil@x.co', password: 'long enough pass' }, env: live, now: clock });
+  assert.equal(r.status, 403);
+  assert.equal(db.admin, undefined);
+  const withSecrets = { ...live, ADMIN_EMAIL: 'boss@pgh.test', ADMIN_PASSWORD: 'correct horse' };
+  assert.equal((await handle(db, { method: 'POST', path: '/api/admin/login', body: { email: 'boss@pgh.test', password: 'correct horse' }, env: withSecrets, now: clock })).status, 200);
+});
+
+test('backup: export then import restores events, and kicks participants out to be safe', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 3);
+  await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  const backup = await ok(db, 'GET', '/api/admin/export', { token });
+  assert.equal(backup.events.length, 1);
+  assert.ok(!JSON.stringify(backup).includes('sessions'));
+  const other = setup().db; // a fresh server
+  const { token: t2 } = await ok(other, 'POST', '/api/admin/login', { body: { email: 'boss@pgh.test', password: 'correct horse' } });
+  await fail(other, 'POST', '/api/admin/import', 400, { token: t2, body: { data: { v: 2 } } });
+  const r = await ok(other, 'POST', '/api/admin/import', { token: t2, body: { data: backup } });
+  assert.equal(r.events, 1);
+  const view = await ok(other, 'GET', `/api/admin/events/${e.id}`, { token: t2 });
+  assert.equal(view.members.length, 3);
+  assert.equal(view.drawn, true);
+  await ok(other, 'POST', `/api/join/${e.code}/login`, { body: { name: 'P1', passcode: '1234' } }); // passcodes survive the backup
+  await fail(other, 'GET', '/api/admin/export', 401, { token: tokens[0] });
+  const m = await ok(other, 'POST', `/api/admin/events/${e.id}/redraw`, { token: t2 }); // ids keep working
+  assert.equal(m.redraws, 1);
 });

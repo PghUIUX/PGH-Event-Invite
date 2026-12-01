@@ -1,4 +1,4 @@
-import { api, exportJson, importJson, eraseAll } from './api.js';
+import { api } from './api.js';
 import { esc, rm, rmShort, pad, ini, timeOf, plural, opts, val, ICON, get, set, paint } from './util.js';
 
 const KEY = 'gx-admin';
@@ -11,14 +11,14 @@ let timer = null;
 
 export function start(el, parts) {
   root = el;
-  S = { view: tok() ? 'loading' : 'login', route: parts, events: [], trash: [], ev: null, tab: 'people', modal: null, err: '', note: '', info: '', synced: null, busy: false, setup: false, eraseAsk: false };
+  S = { view: tok() ? 'loading' : 'login', route: parts, events: [], trash: [], ev: null, tab: 'people', modal: null, err: '', note: '', info: '', synced: null, busy: false, setup: false, noAdmin: false };
   clearInterval(timer);
   timer = setInterval(() => { if (tok() && !S.modal && !S.busy && !document.hidden) load(true); }, AUTO_REFRESH_MS);
   if (tok()) load(); else status();
 }
 export function external() { if (S && tok() && !S.modal && !S.busy && S.view !== 'login') load(true); }
 async function status() {
-  try { S.setup = !(await api('/api/admin/status')).configured; } catch (e) { S.err = e.message; }
+  try { const r = await api('/api/admin/status'); S.setup = !!r.canSetup; S.noAdmin = !r.configured && !r.canSetup; } catch (e) { S.err = e.message; }
   draw();
 }
 export function stop() { clearInterval(timer); root = null; S = null; }
@@ -63,11 +63,16 @@ export async function act(name, el) {
       const r = await api('/api/admin/setup', { method: 'POST', body: { email: val('sEmail'), password: val('sPass') } });
       set(KEY, r.token); S.view = 'loading'; S.setup = false; await load();
     }, { keepModal: true });
-    case 'export': return download();
+    case 'export': return run(async () => {
+      const data = await api('/api/admin/export', { token: tok() });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      a.download = `gift-exchange-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      S.msg = 'Backup downloaded. Keep the file private.';
+    });
     case 'import-pick': return document.getElementById('importFile')?.click();
-    case 'erase-ask': S.eraseAsk = true; return draw();
-    case 'erase-cancel': S.eraseAsk = false; return draw();
-    case 'erase': eraseAll(); set(KEY, null); S.eraseAsk = false; S.setup = true; S.info = 'All data was erased. Create a new admin account.'; S.view = 'login'; S.err = ''; return draw();
     case 'logout': try { await post('/api/admin/logout'); } catch { /* already out */ } set(KEY, null); location.hash = '#/admin'; S.view = 'login'; return draw();
     case 'refresh': return load();
     case 'open': location.hash = `#/admin/event/${d.id}`; return;
@@ -98,24 +103,18 @@ export async function act(name, el) {
     case 'copy': return copyLink(el);
   }
 }
-function download() {
-  const blob = new Blob([exportJson()], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `gift-exchange-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  S.msg = 'Backup downloaded. Keep the file private.'; draw();
-}
 export async function change(e) {
   const t = e.target;
   if (t.id === 'importFile' && t.files && t.files[0]) {
-    try {
-      importJson(await t.files[0].text());
-      set(KEY, null); S.view = 'login'; S.setup = false; S.err = ''; S.info = 'Backup imported. Log in with the admin account from that backup.';
-      location.hash = '#/admin';
-    } catch (err) { S.err = err.message; }
-    t.value = ''; return draw();
+    const file = t.files[0];
+    t.value = '';
+    let data;
+    try { data = JSON.parse(await file.text()); } catch { S.err = 'That file is not valid JSON.'; return draw(); }
+    return run(async () => {
+      const r = await post('/api/admin/import', { data });
+      S.msg = `Backup imported (${plural(r.events, 'event')}).`;
+      await load(true);
+    });
   }
   if (t.id === 'wMax' || t.id === 'cWish') {
     const mn = document.getElementById(t.id === 'wMax' ? 'wMin' : 'cMin');
@@ -146,7 +145,9 @@ function shell(inner) {
 }
 function loginView() {
   const info = S.info ? `<div class="banner ok" role="status">${esc(S.info)}</div>` : '';
-  const restore = '<p class="center" style="margin-top:12px"><button class="sm" data-act="import-pick">Restore from a backup file…</button><input id="importFile" type="file" accept="application/json,.json" hidden></p>';
+  if (S.noAdmin) return `<div class="phone" style="min-height:0"><div class="brand"><b>PGH 收金哥</b></div>
+    <h2 class="center">Admin login is not set up</h2>
+    <p class="muted">In Cloudflare, open this Worker, then Settings &gt; Variables and Secrets, and add two secrets: <b>ADMIN_EMAIL</b> and <b>ADMIN_PASSWORD</b>. Then deploy again and reload this page.</p></div>`;
   if (S.setup) return `<div class="phone" style="min-height:0"><div class="brand"><b>PGH 收金哥</b></div>
     <h2 class="center">Create the admin account</h2>
     <p class="muted center"><small>First time here. Choose the email and password you will use to manage events.</small></p>${info}
@@ -157,7 +158,7 @@ function loginView() {
       <div class="err" role="alert">${esc(S.err)}</div>
       <button class="primary block" type="submit" ${S.busy ? 'disabled' : ''}>Create account</button>
     </form>
-    <p class="note" style="margin-top:12px">Everything is saved in <b>this browser</b> only. Use "Export data" to keep a backup file.</p>${restore}</div>`;
+    </div>`;
   return `<div class="phone" style="min-height:0"><div class="brand"><b>PGH 收金哥</b></div>
     <h2 class="center">Admin login</h2>${info}
     <form data-act="login" autocomplete="on">
@@ -165,10 +166,8 @@ function loginView() {
       <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required>
       <div class="err" role="alert">${esc(S.err)}</div>
       <button class="primary block" type="submit" ${S.busy ? 'disabled' : ''}>Log in</button>
-    </form>${restore}
-    ${S.eraseAsk
-      ? '<div class="note" style="margin-top:12px"><b>Forgot the password?</b> It cannot be recovered. You can erase everything and start again. All events, participants and wishlists in this browser will be deleted.<div class="row" style="margin-top:8px"><button class="danger solid sm" data-act="erase">Erase everything</button><button class="sm" data-act="erase-cancel">Cancel</button></div></div>'
-      : '<p class="center"><button class="sm" data-act="erase-ask" style="border:0;background:none;color:var(--muted);text-decoration:underline">Forgot password?</button></p>'}</div>`;
+    </form>
+    <p class="center" style="margin-top:12px"><small>Forgot the password? It is set in the Cloudflare Worker settings (ADMIN_PASSWORD).</small></p></div>`;
 }
 
 function listView() {
@@ -188,7 +187,7 @@ function listView() {
   return `<div class="row" style="margin-bottom:12px"><h1 class="grow" style="margin:0">Events &amp; projects</h1><button class="primary" data-act="modal" data-type="create">+ New event</button></div>
     <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(290px,1fr))">${cards}</div>
     ${S.events.length ? '' : '<div class="card center"><p class="muted">No events yet. Create one to get an invitation link.</p></div>'}${trash}
-    <div class="card tight" style="margin-top:18px"><div class="row"><div class="grow"><b>Backup</b><br><small>Everything is saved in this browser only. Download a copy now and then.</small></div>
+    <div class="card tight" style="margin-top:18px"><div class="row"><div class="grow"><b>Backup</b><br><small>Download a copy of all events as a JSON file now and then.</small></div>
       <button class="sm" data-act="export">Export data</button><button class="sm" data-act="import-pick">Import…</button><input id="importFile" type="file" accept="application/json,.json" hidden></div></div>`;
 }
 function left(purgeAt) {
@@ -240,8 +239,7 @@ function eventView() {
       <div class="stat"><b>${saved}/${approved.length}</b>Saved</div><div class="stat"><b>${rmShort(e.budget)}</b>Budget each</div></div>
     <div class="grid2"><div>
       <div class="card tight"><div class="row" style="margin-bottom:8px"><b class="grow" style="font-size:14px">Invitation link</b><small>${e.max - e.members.length > 0 ? plural(e.max - e.members.length, 'spot') + ' open' : 'Event is full'}</small></div>
-        <div class="link"><code id="linkText">${esc(inviteUrl(e))}</code><button class="primary sm" data-act="copy">Copy link</button></div>
-        <small style="display:block;margin-top:6px">Saved in this browser only. People join by opening this link in this same browser.</small></div>
+        <div class="link"><code id="linkText">${esc(inviteUrl(e))}</code><button class="primary sm" data-act="copy">Copy link</button></div></div>
       ${pairs}
       <div class="card">
         <div class="tabs" role="tablist">
