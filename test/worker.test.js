@@ -36,6 +36,25 @@ test('data survives a restart of the Durable Object and reads do not write', asy
   assert.equal((await req(hub, 'POST', `/api/join/${e1.code}/login`, { body: { name: 'Mei', passcode: '1234' } })).status, 200);
 });
 
+test('sub admin accounts and their events are kept after a restart', async () => {
+  const storage = new FakeStorage();
+  let hub = new Hub({ storage }, env);
+  const token = await login(hub);
+  assert.equal((await req(hub, 'POST', '/api/admin/admins', { token, body: { email: 'helper@pgh.test', password: 'helper-pass' } })).status, 200);
+  const sub = (await req(hub, 'POST', '/api/admin/login', { body: { email: 'helper@pgh.test', password: 'helper-pass' } })).json.token;
+  await req(hub, 'POST', '/api/admin/events', { token: sub, body: { name: 'Mine', max: 5, budget: 50, wishMax: 2, wishMin: 1 } });
+  // each sub admin is its own saved record, like each event, and the shared record no longer holds them
+  const keys = [...storage.m.keys()];
+  assert.ok(keys.includes('a:1') && keys.some((k) => k.startsWith('e:')));
+  assert.equal(storage.m.get('a:1').email, 'helper@pgh.test');
+  assert.equal(storage.m.get('meta').admins, undefined);
+  hub = new Hub({ storage }, env); // restart
+  assert.equal((await req(hub, 'GET', '/api/admin/admins', { token })).json.admins[0].password, 'helper-pass');
+  assert.equal((await req(hub, 'GET', '/api/admin/events', { token: sub })).json.events.length, 1); // still logged in
+  const again = await req(hub, 'POST', '/api/admin/login', { body: { email: 'helper@pgh.test', password: 'helper-pass' } });
+  assert.equal(again.status, 200);
+});
+
 test('many people registering at once: nobody is lost', async () => {
   const storage = new FakeStorage();
   const hub = new Hub({ storage }, env);
@@ -79,4 +98,22 @@ test('routing: files come from assets, /api goes to the data store, other origin
   assert.equal(same.status, 200);
   const other = await worker.fetch(new Request('https://app.test/api/join/x', { headers: { Origin: 'https://evil.example' } }), e);
   assert.equal(other.status, 403);
+});
+
+test('sub admins saved inside the old shared record are moved to their own records', async () => {
+  const storage = new FakeStorage();
+  let hub = new Hub({ storage }, env);
+  const token = await login(hub);
+  await req(hub, 'POST', '/api/admin/admins', { token, body: { email: 'old@pgh.test', password: 'old-password' } });
+  // put it back the way the earlier version saved it
+  const meta = storage.m.get('meta'); const rec = storage.m.get('a:1');
+  storage.m.delete('a:1'); storage.m.set('meta', { ...meta, admins: [rec] });
+  hub = new Hub({ storage }, env);
+  assert.equal((await req(hub, 'POST', '/api/admin/login', { body: { email: 'old@pgh.test', password: 'old-password' } })).status, 200);
+  assert.equal(storage.m.get('a:1').email, 'old@pgh.test');
+  assert.equal(storage.m.get('meta').admins, undefined);
+  // removing the account deletes its record
+  const id = (await req(hub, 'GET', '/api/admin/admins', { token })).json.admins[0].id;
+  await req(hub, 'DELETE', '/api/admin/admins/' + id, { token });
+  assert.equal(storage.m.has('a:1'), false);
 });

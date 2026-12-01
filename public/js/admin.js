@@ -200,7 +200,7 @@ function listView() {
   return tabs + `<div class="row" style="margin-bottom:12px"><h1 class="grow" style="margin:0">${S.owner ? 'All events &amp; projects' : 'My events &amp; projects'}</h1><button class="primary" data-act="modal" data-type="create">+ New event</button></div>
     <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(290px,1fr))">${cards}</div>
     ${S.events.length ? '' : '<div class="card center"><p class="muted">No events yet. Create one to get an invitation link.</p></div>'}${trash}
-    ${S.owner ? `<div class="card tight" style="margin-top:18px"><div class="row"><div class="grow"><b>Backup</b><br><small>Download a copy of all events as a JSON file now and then.</small></div>
+    ${S.owner ? `<div class="card tight" style="margin-top:18px"><div class="row"><div class="grow"><b>Backup</b><br><small>Download a copy of all events and sub admin accounts as a JSON file now and then. Keep the file private: it contains the sub admin passwords.</small></div>
       <button class="sm" data-act="export">Export data</button><button class="sm" data-act="import-pick">Import…</button><input id="importFile" type="file" accept="application/json,.json" hidden></div></div>` : ''}`;
 }
 function teamView() {

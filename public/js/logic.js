@@ -248,7 +248,7 @@ const admin = (c) => session(c, 'admin');
 // Backup: everything the admin manages, as one JSON file.
 route('GET', '/api/admin/export', (c) => {
   owner(c);
-  return { v: 1, events: c.db.events, nextEvent: c.db.nextEvent, nextMember: c.db.nextMember };
+  return { v: 1, events: c.db.events, admins: c.db.admins || [], nextEvent: c.db.nextEvent, nextMember: c.db.nextMember, nextAdmin: c.db.nextAdmin || 1 };
 });
 route('POST', '/api/admin/import', (c) => {
   owner(c);
@@ -258,8 +258,16 @@ route('POST', '/api/admin/import', (c) => {
   c.db.events = d.events;
   c.db.nextEvent = Math.max(Number(d.nextEvent) || 1, ...d.events.map((e) => e.id + 1));
   c.db.nextMember = Math.max(Number(d.nextMember) || 1, ...d.events.flatMap((e) => e.members.map((m) => m.id + 1)), 1);
-  for (const [t, s] of Object.entries(c.db.sessions)) if (s.role === 'member') delete c.db.sessions[t];
-  return { ok: true, events: c.db.events.length };
+  // Sub admin accounts come back too when the backup has them (older backups leave current accounts alone).
+  if (d.admins !== undefined) {
+    const good = Array.isArray(d.admins) && d.admins.every((a) => a && Number.isInteger(a.id) && ['email', 'emailHash', 'salt', 'hash'].every((k) => typeof a[k] === 'string'));
+    if (!good) bad('That file is not a gift exchange backup.');
+    c.db.admins = d.admins;
+    c.db.nextAdmin = Math.max(Number(d.nextAdmin) || 1, ...d.admins.map((a) => a.id + 1), 1);
+  }
+  const ids = new Set((c.db.admins || []).map((a) => a.id));
+  for (const [t, s] of Object.entries(c.db.sessions)) if (s.role === 'member' || (s.adminId != null && !ids.has(s.adminId))) delete c.db.sessions[t];
+  return { ok: true, events: c.db.events.length, admins: (c.db.admins || []).length };
 });
 // The super admin sees every event. A sub admin sees only the events they created.
 const mine = (s, e) => !!s.owner || (s.adminId != null && e.ownerId === s.adminId);

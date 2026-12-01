@@ -11,20 +11,32 @@ export class Hub {
     this.snap = null; // last saved JSON per key, so only what changed is written
   }
 
+  // Storage layout, one JSON record per thing: "meta" (counters, sessions), "e:<id>" per event, "a:<id>" per sub admin.
   async load() {
     const s = this.state.storage;
-    const meta = (await s.get('meta')) || (({ events, ...rest }) => rest)(freshDb());
-    const list = await s.list({ prefix: 'e:' });
-    this.snap = new Map([['meta', JSON.stringify(meta)], ...[...list].map(([k, v]) => [k, JSON.stringify(v)])]);
-    return { ...meta, events: [...list.values()] };
+    const { events: _e, admins: _a, ...fresh } = freshDb();
+    const stored = (await s.get('meta')) || fresh;
+    const { admins: legacy, ...meta } = stored; // older versions kept sub admins inside "meta"
+    const evs = await s.list({ prefix: 'e:' });
+    const adm = await s.list({ prefix: 'a:' });
+    const admins = [...adm.values()];
+    for (const a of legacy || []) if (!admins.some((x) => x.id === a.id)) admins.push(a); // moved to their own records on the next save
+    admins.sort((x, y) => x.id - y.id);
+    this.snap = new Map([['meta', JSON.stringify(meta)], ...[...evs, ...adm].map(([k, v]) => [k, JSON.stringify(v)])]);
+    return { ...meta, admins, events: [...evs.values()] };
   }
 
   async save(db) {
     const s = this.state.storage;
-    const { events, ...meta } = db;
-    const next = new Map([['meta', JSON.stringify(meta)], ...events.map((e) => ['e:' + e.id, JSON.stringify(e)])]);
+    const { events, admins = [], ...meta } = db;
+    const docs = new Map([['meta', meta], ...events.map((e) => ['e:' + e.id, e]), ...admins.map((a) => ['a:' + a.id, a])]);
     const puts = {};
-    for (const [k, v] of next) if (this.snap.get(k) !== v) puts[k] = k === 'meta' ? meta : events.find((e) => 'e:' + e.id === k);
+    const next = new Map();
+    for (const [k, v] of docs) {
+      const j = JSON.stringify(v);
+      next.set(k, j);
+      if (this.snap.get(k) !== j) puts[k] = v;
+    }
     const gone = [...this.snap.keys()].filter((k) => !next.has(k));
     if (Object.keys(puts).length) await s.put(puts);
     if (gone.length) await s.delete(gone);

@@ -440,3 +440,26 @@ test('sub admins have their own events; the super admin sees all and can remove 
   assert.equal((await go('GET', '/api/admin/events', null, a)).status, 401);
   assert.equal((await go('GET', `/api/admin/events/${aEv.id}`, null, boss)).json.name, 'A party');
 });
+
+test('backup includes sub admins and restores them on a fresh server', async () => {
+  const env2 = { ADMIN_EMAIL: 'boss@pgh.test', ADMIN_PASSWORD: 'correct horse' };
+  const a = freshDb(), b = freshDb();
+  const go = (db, method, path, body, token) => handle(db, { method, path, body, token, env: env2, now: 1_700_000_000_000 });
+  const t1 = (await go(a, 'POST', '/api/admin/login', { email: 'boss@pgh.test', password: 'correct horse' })).json.token;
+  await go(a, 'POST', '/api/admin/admins', { email: 'helper@pgh.test', password: 'helper-pass' }, t1);
+  const sub = (await go(a, 'POST', '/api/admin/login', { email: 'helper@pgh.test', password: 'helper-pass' })).json.token;
+  await go(a, 'POST', '/api/admin/events', { name: 'Mine', max: 4, budget: 50, wishMax: 2, wishMin: 1 }, sub);
+  const backup = (await go(a, 'GET', '/api/admin/export', null, t1)).json;
+  assert.equal(backup.admins.length, 1);
+  const t2 = (await go(b, 'POST', '/api/admin/login', { email: 'boss@pgh.test', password: 'correct horse' })).json.token;
+  assert.equal((await go(b, 'POST', '/api/admin/import', { data: { ...backup, admins: [{ id: 1 }] } }, t2)).status, 400);
+  const r = await go(b, 'POST', '/api/admin/import', { data: backup }, t2);
+  assert.equal(r.json.admins, 1);
+  const again = await go(b, 'POST', '/api/admin/login', { email: 'helper@pgh.test', password: 'helper-pass' });
+  assert.equal(again.status, 200);
+  assert.equal((await go(b, 'GET', '/api/admin/events', null, again.json.token)).json.events.length, 1); // their event is theirs again
+  // an older backup without admins leaves the current accounts alone
+  const { admins, nextAdmin, ...old } = backup;
+  await go(b, 'POST', '/api/admin/import', { data: old }, t2);
+  assert.equal((await go(b, 'GET', '/api/admin/admins', null, t2)).json.admins.length, 1);
+});
