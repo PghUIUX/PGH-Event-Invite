@@ -151,7 +151,7 @@ async function openEnvelope() {
 
 /* ---------- views ---------- */
 const FX_MS = 7000;
-// Confetti from the revealed name, on top of the page. Skipped for people who asked for less motion.
+// A gold glow around the card plus confetti from the revealed name, on top of the page. Skipped for people who asked for less motion.
 function burst() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const target = root.querySelector('.reveal-name');
@@ -172,7 +172,8 @@ function burst() {
 function draw() {
   if (!root || !S) return;
   const inner = S.view === 'loading' ? '<div class="loading">Loading…</div>' : S.view === 'gone' ? goneView() : S.view === 'auth' ? authView() : meView();
-  paint(root, `<div class="phone"><div class="brand"><b>PGH 收金哥</b></div>${inner}</div><p class="foot">PGH Gift Exchange</p>`, !!S.err || (!!root.querySelector('#gDesc0') && !S.fresh));
+  const glow = S.fx ? ' glow" style="--t:' + ((Date.now() - S.fx.at) / 1000).toFixed(2) + 's' : '';
+  paint(root, `<div class="phone${glow}"><div class="brand"><b>PGH 收金哥</b></div>${inner}</div><p class="foot">PGH Gift Exchange</p>`, !!S.err || (!!root.querySelector('#gDesc0') && !S.fresh));
   S.fresh = false;
   if (S.fx && !S.fx.fired) { S.fx.fired = true; burst(); }
 }
@@ -266,11 +267,9 @@ function resultView() {
   }
   const notices = me.notices.length ? `<div class="note" style="margin-bottom:12px"><b>🔔 ${plural(me.notices.length, 'update')}</b><br>${me.notices.map((n) => esc(n.text) + ' · ' + new Date(n.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })).join('<br>')}<br><button class="sm" style="margin-top:6px" data-act="seen">Got it</button></div>` : '';
   if (!S.fxSeen) { S.fxSeen = true; S.fx = { at: Date.now(), fired: false }; setTimeout(() => { if (S) S.fx = null; }, FX_MS); }
-  const fxOn = !!S.fx, fxT = fxOn ? ((Date.now() - S.fx.at) / 1000).toFixed(2) : 0;
-  const bubbles = fxOn ? Array.from({ length: 16 }, (_, i) => '<i class="b" style="--x:' + (4 + (i * 6.1) % 92).toFixed(1) + '%;--s:' + (6 + (i * 5) % 11) + 'px;--d:' + ((i * 0.37) % 2.8).toFixed(2) + 's;--u:' + (3.2 + (i % 5) * 0.55).toFixed(2) + 's;--w:' + ((i % 2 ? 1 : -1) * (8 + (i * 7) % 26)) + 'px"></i>').join('') : '';
-  const champ = fxOn ? '<div class="champ" aria-hidden="true"><div class="pour"></div><div class="liquid"></div>' + bubbles + '</div>' : '';
+  const fxOn = !!S.fx;
   const up = fxOn ? ' fx-up' : '';
-  return `<div class="fx" style="--t:${fxT}s">${champ}${head('Draw complete')}${notices}
+  return `<div class="fx">${head('Draw complete')}${notices}
     <div class="center"><small class="${fxOn ? 'fx-up' : ''}" style="--i:0">🥂 YOU ARE GIVING A GIFT TO</small><h1 class="${fxOn ? 'reveal-name' : ''}" style="font-size:32px;margin:4px 0 2px">${esc(t ? t.name : '')}</h1><small class="${fxOn ? 'fx-up' : ''}" style="--i:4">Budget up to ${rm(info.budget)}</small></div>
     <div class="card flat gift other${up}" style="--i:5;margin-top:14px;padding:12px;border-style:solid"><h3>${esc(t ? t.name : '')}'s wishlist</h3>
       ${t && t.wish.length ? t.wish.map((g, i) => `<div class="gift"><div class="row"><span class="n">${medal(i)}</span><div class="grow">${giftBody(g)}</div></div></div>`).join('') : '<p class="muted"><small>No wishlist yet. You will get an update when they save one.</small></p>'}</div>
