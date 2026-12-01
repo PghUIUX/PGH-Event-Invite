@@ -151,6 +151,6 @@ th{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px;co
 @media(prefers-reduced-motion:reduce){.confetti{display:none}.phone.glow{animation:none;box-shadow:0 0 30px 6px rgba(239,205,110,.5),0 30px 60px -30px rgba(20,23,43,.4)}.reveal-name{color:var(--strong);background:none}}
 
 /* participant background after login: the Christmas picture, softened */
-body.xmas{background:#1b0810}
-body.xmas::before{content:"";position:fixed;inset:-24px;z-index:-1;background:url(../img/christmas-bg.webp) center/cover no-repeat;filter:blur(4px) saturate(1.05);opacity:.62;pointer-events:none}
+body.xmas{background:#2a0d16}
+body.xmas::before{content:"";position:fixed;inset:-40px;z-index:-1;background:url(../img/christmas-bg.webp) center/cover no-repeat;filter:blur(10px) saturate(1.05);opacity:.7;pointer-events:none}
 body.xmas .foot{color:rgba(255,255,255,.72)}
