@@ -152,5 +152,7 @@ th{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px;co
 
 /* participant background after login: the Christmas picture, softened */
 body.xmas{background:#2a0d16}
-body.xmas::before{content:"";position:fixed;inset:-40px;z-index:-1;background:url(../img/christmas-bg.webp) center/cover no-repeat;filter:blur(10px) saturate(1.05);opacity:.7;pointer-events:none}
+body.xmas::before{content:"";position:fixed;inset:-40px;z-index:-1;background:url(../img/christmas-bg.webp) center/cover no-repeat;filter:blur(10px) saturate(1.05);opacity:.85;pointer-events:none}
+body.xmas::after{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(16,4,10,.5),rgba(16,4,10,.62));pointer-events:none}
 body.xmas .foot{color:rgba(255,255,255,.72)}
+body.xmas .phone{background:rgba(255,255,255,.9);-webkit-backdrop-filter:blur(14px) saturate(1.2);backdrop-filter:blur(14px) saturate(1.2);border-color:rgba(255,255,255,.55)}

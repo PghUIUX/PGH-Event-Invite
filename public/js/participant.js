@@ -157,7 +157,7 @@ function burst() {
   const target = root.querySelector('.reveal-name');
   const r = target ? target.getBoundingClientRect() : { left: innerWidth / 2, top: innerHeight / 3, width: 0, height: 0 };
   const box = document.createElement('div');
-  const colors = ['#D9A82B', '#EBCB7A', '#FFFFFF', '#0E9F6E', '#E5484D', '#7C8CF8'];
+  const colors = ['#D9A82B', '#EBCB7A', '#C8102E', '#E5484D', '#0E9F6E', '#1F8A5B']; // gold, red, green
   for (let i = 0; i < 46; i++) {
     const a = Math.PI * (1.1 + Math.random() * 0.8), v = 140 + Math.random() * 260; // fan upwards, then fall
     const c = document.createElement('i');
