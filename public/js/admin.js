@@ -103,16 +103,21 @@ export async function act(name, el) {
     case 'remove': return run(async () => { S.ev = await api(evPath(`/members/${S.modal.id}`), { method: 'DELETE', token: tok() }); });
     case 'del-toggle': if (S.modal) { S.modal.delOpen = !S.modal.delOpen; draw(); } return;
     case 'settings-edit': if (S.modal && S.modal.type === 'settings' && !S.ev.drawn && !S.ev.ended) { S.modal.edit = true; S.modal.err = ''; draw(); document.getElementById('sName')?.focus(); } return;
+    case 'card-edit': return run(async () => {
+      S.ev = await api(`/api/admin/events/${d.id}`, { token: tok() });
+      S.modal = { type: 'settings', edit: !S.ev.drawn && !S.ev.ended, err: '' };
+    }, { keepModal: true });
     case 'save-settings': return run(async () => {
       const r = await api(evPath('/details'), { method: 'PATCH', body: { name: val('sName'), desc: val('sDesc'), max: val('sMax'), budget: val('sBud'), wishMax: val('sWish'), wishMin: val('sMin') }, token: tok() });
       S.ev = r;
+      if (S.view === 'list') await load(true); // keep the cards in the list up to date
       S.msg = 'Event setup saved ✓' + (r.sentBack ? ` · ${plural(r.sentBack, 'participant')} need to add more gifts and save again.` : '');
     });
     case 'toggle-lock': return run(async () => { S.ev = await post(evPath('/lock'), { locked: !S.ev.wishLocked }); });
     case 'draw': return run(async () => { S.ev = await post(evPath('/draw')); });
     case 'restart': return run(async () => { S.ev = await post(evPath('/restart'), { max: val('rMax') }); S.tab = 'people'; S.msg = 'Event restarted. All ' + S.ev.members.length + ' participants are still in. Start a new draw when you are ready.'; });
     case 'end': return run(async () => { S.ev = await post(evPath('/end')); });
-    case 'delete': return run(async () => { await api(evPath(), { method: 'DELETE', token: tok() }); location.hash = '#/admin'; });
+    case 'delete': return run(async () => { await api(evPath(), { method: 'DELETE', token: tok() }); location.hash = '#/admin'; if (S.view === 'list') await load(true); });
     case 'undo': return run(async () => { await post(`/api/admin/events/${d.id}/undo`); const r = await api('/api/admin/events', { token: tok() }); S.events = r.events; S.trash = r.trash; S.msg = 'Event restored ✓'; S.modal = { type: 'history', tab: 'deleted', err: '' }; if (S.route[0] === 'event') S.ev = await api(evPath(), { token: tok() }).catch(() => S.ev); }, { keepModal: true });
     case 'history': return run(async () => { const r = await api('/api/admin/events', { token: tok() }); S.events = r.events; S.trash = r.trash; S.owner = r.owner; S.modal = { type: 'history', tab: S.trash.length ? 'deleted' : 'ended', err: '' }; }, { keepModal: true });
     case 'history-tab': if (S.modal && S.modal.type === 'history') { S.modal.tab = d.tab; draw(); } return;
@@ -189,7 +194,7 @@ function loginView() {
 function listView() {
   const cards = S.events.map((e) => `
     <div class="card ev" style="margin:0" role="button" tabindex="0" aria-label="Open ${esc(e.name)}" data-act="open" data-id="${e.id}">
-      <div class="row"><h3 class="grow">${esc(e.name)}</h3><span class="pill ${e.ended ? '' : e.drawn ? 'ok' : 'wait'}">${e.ended ? 'Ended' : e.drawn ? 'Drawn' : 'Collecting'}</span></div>
+      <div class="row"><h3 class="grow">${esc(e.name)}</h3><span class="pill ${e.ended ? '' : e.drawn ? 'ok' : 'wait'}">${e.ended ? 'Ended' : e.drawn ? 'Drawn' : 'Collecting'}</span><button class="iconbtn grey" style="margin-left:8px" data-act="card-edit" data-id="${e.id}" title="Edit event" aria-label="Edit ${esc(e.name)}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button></div>
       <p class="muted" style="margin-bottom:12px">${esc(e.desc || 'No description')}</p>${S.owner && e.by !== 'Super admin' ? `<p style="margin:-6px 0 10px"><small>Created by ${esc(e.by)}</small></p>` : ''}
       <div class="row" style="gap:18px;margin-bottom:12px">
         <div><b>${e.approved}/${e.max}</b><br><small>Approved</small></div>
