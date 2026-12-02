@@ -194,7 +194,7 @@ function loginView() {
 function listView() {
   const cards = S.events.map((e) => `
     <div class="card ev" style="margin:0" role="button" tabindex="0" aria-label="Open ${esc(e.name)}" data-act="open" data-id="${e.id}">
-      <div class="row"><h3 class="grow">${esc(e.name)}</h3><span class="pill ${e.ended ? '' : e.drawn ? 'ok' : 'wait'}">${e.ended ? 'Ended' : e.drawn ? 'Drawn' : 'Collecting'}</span><button class="iconbtn grey" style="margin-left:8px" data-act="card-edit" data-id="${e.id}" title="Edit event" aria-label="Edit ${esc(e.name)}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button></div>
+      <div class="row"><h3 class="grow">${esc(e.name)}</h3><span class="pill ${e.ended ? '' : e.drawn ? 'ok' : 'wait'}">${e.ended ? 'Ended' : e.drawn ? 'Drawn' : 'Collecting'}</span><button class="iconbtn" style="margin-left:8px" data-act="card-edit" data-id="${e.id}" title="Edit event" aria-label="Edit ${esc(e.name)}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button></div>
       <p class="muted" style="margin-bottom:12px">${esc(e.desc || 'No description')}</p>${S.owner && e.by !== 'Super admin' ? `<p style="margin:-6px 0 10px"><small>Created by ${esc(e.by)}</small></p>` : ''}
       <div class="row" style="gap:18px;margin-bottom:12px">
         <div><b>${e.approved}/${e.max}</b><br><small>Approved</small></div>
