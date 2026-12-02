@@ -113,7 +113,7 @@ const adminEvent = (e) => ({
 const summary = (e) => {
   const a = approvedOf(e);
   return {
-    id: e.id, name: e.name, desc: e.desc, max: e.max, budget: e.budget, drawn: !!e.drawn, ended: !!e.ended,
+    id: e.id, name: e.name, desc: e.desc, max: e.max, budget: e.budget, drawn: !!e.drawn, ended: !!e.ended, createdAt: e.createdAt || null, endedAt: e.endedAt || null,
     approved: a.length, pending: e.members.filter((m) => m.status === 'pending').length, saved: a.filter((m) => m.submitted).length,
   };
 };
@@ -323,6 +323,45 @@ route('PATCH', '/api/admin/events/:id/settings', (c) => {
   for (const m of approvedOf(e)) if (m.submitted && m.wish.length < wishMin) { m.submitted = false; back++; }
   return { ...adminEvent(e), sentBack: back };
 });
+// Change the headcount (number of spots) any time before the draw, up or down. It only changes the limit:
+// nobody is ever removed here. To go below the number of people already in, the admin removes people first.
+route('PATCH', '/api/admin/events/:id/headcount', (c) => {
+  const e = liveEv(c);
+  if (e.drawn || e.ended) bad('The draw has started. Use Restart to change the headcount.', 409);
+  const max = whole(c.body.max, 2, 200, 'Number of participants');
+  const n = e.members.length;
+  if (max < n) {
+    const approved = approvedOf(e).length;
+    bad(`There are already ${n} people in this event, so the headcount cannot go below ${n}. Remove or reject ${n - max} first.`, 409, { members: n, approved, pending: n - approved, needRemove: n - max });
+  }
+  e.max = max;
+  return adminEvent(e);
+});
+// Edit everything from the create form (name, description, headcount, budget, gift limits) before the draw.
+// All checks run first and nothing changes unless they all pass. The invitation link and people are never touched.
+// After the draw it is locked; Restart brings the event back to before-draw and unlocks it again.
+route('PATCH', '/api/admin/events/:id/details', (c) => {
+  const e = liveEv(c);
+  if (e.drawn || e.ended) bad('Event setup is locked after the draw. Restart the event to edit it.', 409);
+  const b = c.body;
+  const name = text(b.name, 80, 'Event name');
+  const desc = typeof b.desc === 'string' ? b.desc.trim().slice(0, 120) : '';
+  const max = whole(b.max, 2, 200, 'Number of participants');
+  const budget = money(b.budget, 100000, 'Budget');
+  const wishMax = whole(b.wishMax, 1, 10, 'Maximum gifts');
+  const wishMin = whole(b.wishMin, 1, wishMax, 'Minimum gifts to save');
+  const n = e.members.length;
+  if (max < n) {
+    const approved = approvedOf(e).length;
+    bad(`There are already ${n} people in this event, so the headcount cannot go below ${n}. Remove or reject ${n - max} first.`, 409, { members: n, approved, pending: n - approved, needRemove: n - max });
+  }
+  const most = Math.max(0, ...approvedOf(e).filter((m) => m.submitted).map((m) => m.wish.length));
+  if (wishMax < most) bad(`Someone has already saved ${most} gifts. Choose ${most} or more for the maximum.`);
+  Object.assign(e, { name, desc, max, budget, wishMax, wishMin });
+  let back = 0;
+  for (const m of approvedOf(e)) if (m.submitted && m.wish.length < wishMin) { m.submitted = false; back++; }
+  return { ...adminEvent(e), sentBack: back };
+});
 route('POST', '/api/admin/events/:id/lock', (c) => {
   const e = liveEv(c);
   if (e.ended) bad('The event has ended.', 409);
@@ -399,7 +438,7 @@ route('POST', '/api/admin/events/:id/restart', (c) => {
 route('POST', '/api/admin/events/:id/end', (c) => {
   const e = liveEv(c);
   if (!e.drawn) bad('You can end an event after the draw.', 409);
-  e.ended = true;
+  e.ended = true; e.endedAt = c.now;
   for (const [t, s] of Object.entries(c.db.sessions)) if (s.role === 'member' && s.eventId === e.id) delete c.db.sessions[t];
   return adminEvent(e);
 });

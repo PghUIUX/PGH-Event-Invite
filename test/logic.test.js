@@ -464,3 +464,68 @@ test('backup includes sub admins and restores them on a fresh server', async () 
   await go(b, 'POST', '/api/admin/import', { data: old }, t2);
   assert.equal((await go(b, 'GET', '/api/admin/admins', null, t2)).json.admins.length, 1);
 });
+
+test('headcount can be raised or lowered before the draw, but never below the people already in', async () => {
+  const { db } = setup();
+  const { token, e } = await fullEvent(db, 3); // 3 approved, max 8
+  await join(db, e.code, 'Waiting One'); // 1 more still waiting for approval
+  const path = `/api/admin/events/${e.id}/headcount`;
+  const before = await ok(db, 'GET', `/api/admin/events/${e.id}`, { token });
+  // increase and decrease within what is allowed
+  assert.equal((await ok(db, 'PATCH', path, { token, body: { max: 20 } })).max, 20);
+  assert.equal((await ok(db, 'PATCH', path, { token, body: { max: 4 } })).max, 4);
+  // below the 4 people already in (3 approved + 1 waiting): refused, with the numbers for the pop up
+  const r = await fail(db, 'PATCH', path, 409, { token, body: { max: 2 } });
+  assert.equal(r.members, 4); assert.equal(r.approved, 3); assert.equal(r.pending, 1); assert.equal(r.needRemove, 2);
+  assert.match(r.error, /Remove or reject 2/);
+  for (const bad of [1, 201, 'x', 3.5, null]) await fail(db, 'PATCH', path, 400, { token, body: { max: bad } });
+  // nothing was removed or changed apart from the headcount
+  const after = await ok(db, 'GET', `/api/admin/events/${e.id}`, { token });
+  assert.equal(after.max, 4);
+  assert.deepEqual(after.members, before.members);
+  assert.equal(after.name, before.name); assert.equal(after.code, before.code);
+  // removing someone makes room to go lower
+  await ok(db, 'DELETE', `/api/admin/events/${e.id}/members/${after.members[0].id}`, { token });
+  await ok(db, 'DELETE', `/api/admin/events/${e.id}/members/${after.members[1].id}`, { token });
+  assert.equal((await ok(db, 'PATCH', path, { token, body: { max: 2 } })).max, 2);
+  // joining respects the new limit
+  await fail(db, 'POST', `/api/join/${e.code}/register`, 409, { body: { name: 'Too Late', passcode: '1234' } });
+  // after the draw it is locked
+  await ok(db, 'PATCH', path, { token, body: { max: 5 } });
+  const members = (await ok(db, 'GET', `/api/admin/events/${e.id}`, { token })).members;
+  for (const m of members) if (m.status !== 'approved') await ok(db, 'POST', `/api/admin/events/${e.id}/members/${m.id}/approve`, { token });
+  await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  await fail(db, 'PATCH', path, 409, { token, body: { max: 9 } });
+  // another admin's event is not reachable
+  await fail(db, 'PATCH', path, 401, { body: { max: 9 } });
+});
+
+test('event setup can be edited before the draw, are locked after it, and unlock again on restart', async () => {
+  const { db } = setup();
+  const { token, e } = await fullEvent(db, 3);
+  const path = `/api/admin/events/${e.id}/details`;
+  const good = { name: 'Renamed party', desc: 'New description', max: 6, budget: 250, wishMax: 4, wishMin: 2 };
+  const before = await ok(db, 'GET', `/api/admin/events/${e.id}`, { token });
+  const r = await ok(db, 'PATCH', path, { token, body: good });
+  assert.deepEqual([r.name, r.desc, r.max, r.budget, r.wishMax, r.wishMin], ['Renamed party', 'New description', 6, 250, 4, 2]);
+  // people and the invitation link are untouched
+  assert.equal(r.code, before.code);
+  assert.deepEqual(r.members, before.members);
+  // bad values change nothing
+  for (const bad of [{ name: '' }, { max: 1 }, { max: 'x' }, { budget: 0 }, { wishMax: 11 }, { wishMin: 5 }]) await fail(db, 'PATCH', path, 400, { token, body: { ...good, ...bad } });
+  // cannot go below the people already in; nothing else changes either
+  const low = await fail(db, 'PATCH', path, 409, { token, body: { ...good, name: 'Should not stick', max: 2 } });
+  assert.equal(low.needRemove, 1);
+  assert.equal((await ok(db, 'GET', `/api/admin/events/${e.id}`, { token })).name, 'Renamed party');
+  // raising the minimum sends people with fewer saved gifts back to "not saved"
+  const tk = (await ok(db, 'POST', `/api/join/${e.code}/login`, { body: { name: 'P1', passcode: '1234' } })).token;
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tk, body: { wish: [{ desc: 'A' }, { desc: 'B' }] } });
+  assert.equal((await ok(db, 'PATCH', path, { token, body: { ...good, wishMin: 3 } })).sentBack, 1);
+  // locked after the draw
+  await ok(db, 'POST', `/api/admin/events/${e.id}/draw`, { token });
+  await fail(db, 'PATCH', path, 409, { token, body: good });
+  // restart unlocks it
+  await ok(db, 'POST', `/api/admin/events/${e.id}/restart`, { token });
+  assert.equal((await ok(db, 'PATCH', path, { token, body: { ...good, name: 'After restart' } })).name, 'After restart');
+  await fail(db, 'PATCH', path, 401, { body: good });
+});

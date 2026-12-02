@@ -35,7 +35,10 @@ async function load(quiet) {
 }
 function fail(e, quiet) {
   if (e.status === 401) { set(KEY, null); S.view = 'login'; S.err = quiet ? '' : e.message; return; }
-  if (e.status === 404 && S.route[0] === 'event') { location.hash = '#/admin'; return; }
+  // Only a missing event sends you back to the list. Any other "not found" means this server does not have the
+  // action yet (it was not restarted or redeployed), so say that and stay on the page.
+  if (e.status === 404 && S.route[0] === 'event' && /event not found/i.test(e.message)) { location.hash = '#/admin'; return; }
+  if (e.status === 404) e.message = 'The server does not know this action yet. Restart or redeploy the server with the latest files, then try again.';
   if (!quiet) S.err = e.message;
 }
 async function run(fn, { keepModal = false } = {}) {
@@ -82,7 +85,7 @@ export async function act(name, el) {
       S.msg = 'Backup downloaded. Keep the file private.';
     });
     case 'import-pick': return document.getElementById('importFile')?.click();
-    case 'logout': try { await post('/api/admin/logout'); } catch { /* already out */ } set(KEY, null); location.hash = '#/admin'; S.view = 'login'; return draw();
+    case 'logout': try { await post('/api/admin/logout'); } catch { /* already out */ } set(KEY, null); S.modal = null; location.hash = '#/admin'; S.view = 'login'; return draw();
     case 'refresh': return load();
     case 'open': location.hash = `#/admin/event/${d.id}`; return;
     case 'back': location.hash = '#/admin'; return;
@@ -98,17 +101,21 @@ export async function act(name, el) {
     case 'reset-ok': return run(async () => { S.ev = await post(evPath(`/members/${d.id}/reset`), { approve: true }); });
     case 'reset-no': return run(async () => { S.ev = await post(evPath(`/members/${d.id}/reset`), { approve: false }); });
     case 'remove': return run(async () => { S.ev = await api(evPath(`/members/${S.modal.id}`), { method: 'DELETE', token: tok() }); });
-    case 'save-wish': return run(async () => {
-      const r = await api(evPath('/settings'), { method: 'PATCH', body: { wishMax: val('wMax'), wishMin: val('wMin') }, token: tok() });
+    case 'del-toggle': if (S.modal) { S.modal.delOpen = !S.modal.delOpen; draw(); } return;
+    case 'settings-edit': if (S.modal && S.modal.type === 'settings' && !S.ev.drawn && !S.ev.ended) { S.modal.edit = true; S.modal.err = ''; draw(); document.getElementById('sName')?.focus(); } return;
+    case 'save-settings': return run(async () => {
+      const r = await api(evPath('/details'), { method: 'PATCH', body: { name: val('sName'), desc: val('sDesc'), max: val('sMax'), budget: val('sBud'), wishMax: val('sWish'), wishMin: val('sMin') }, token: tok() });
       S.ev = r;
-      S.note = 'Saved ✓' + (r.sentBack ? ` · ${plural(r.sentBack, 'participant')} need to add more gifts and save again.` : '');
+      S.msg = 'Event setup saved ✓' + (r.sentBack ? ` · ${plural(r.sentBack, 'participant')} need to add more gifts and save again.` : '');
     });
     case 'toggle-lock': return run(async () => { S.ev = await post(evPath('/lock'), { locked: !S.ev.wishLocked }); });
     case 'draw': return run(async () => { S.ev = await post(evPath('/draw')); });
-    case 'restart': return run(async () => { S.ev = await post(evPath('/restart'), { max: val('rMax') }); S.tab = 'approve'; });
+    case 'restart': return run(async () => { S.ev = await post(evPath('/restart'), { max: val('rMax') }); S.tab = 'people'; S.msg = 'Event restarted. All ' + S.ev.members.length + ' participants are still in. Start a new draw when you are ready.'; });
     case 'end': return run(async () => { S.ev = await post(evPath('/end')); });
     case 'delete': return run(async () => { await api(evPath(), { method: 'DELETE', token: tok() }); location.hash = '#/admin'; });
-    case 'undo': return run(async () => { await post(`/api/admin/events/${d.id}/undo`); await load(true); });
+    case 'undo': return run(async () => { await post(`/api/admin/events/${d.id}/undo`); const r = await api('/api/admin/events', { token: tok() }); S.events = r.events; S.trash = r.trash; S.msg = 'Event restored ✓'; S.modal = { type: 'history', tab: 'deleted', err: '' }; if (S.route[0] === 'event') S.ev = await api(evPath(), { token: tok() }).catch(() => S.ev); }, { keepModal: true });
+    case 'history': return run(async () => { const r = await api('/api/admin/events', { token: tok() }); S.events = r.events; S.trash = r.trash; S.owner = r.owner; S.modal = { type: 'history', tab: S.trash.length ? 'deleted' : 'ended', err: '' }; }, { keepModal: true });
+    case 'history-tab': if (S.modal && S.modal.type === 'history') { S.modal.tab = d.tab; draw(); } return;
     case 'copy': return copyLink(el);
   }
 }
@@ -125,8 +132,8 @@ export async function change(e) {
       await load(true);
     });
   }
-  if (t.id === 'wMax' || t.id === 'cWish') {
-    const mn = document.getElementById(t.id === 'wMax' ? 'wMin' : 'cMin');
+  if (t.id === 'wMax' || t.id === 'cWish' || t.id === 'sWish') {
+    const mn = document.getElementById(t.id === 'wMax' ? 'wMin' : t.id === 'sWish' ? 'sMin' : 'cMin');
     mn.innerHTML = opts(Number(t.value), Math.min(Number(mn.value) || 1, Number(t.value)));
   }
 }
@@ -149,7 +156,7 @@ function draw() {
 }
 function shell(inner) {
   return `<header class="top"><div class="brand"><b>PGH 收金哥</b><small>${S.owner ? 'Super admin console' : 'Admin console'}</small></div>
-    <div class="row"><small>${S.synced ? 'Updated ' + timeOf(S.synced) : ''}</small><button class="sm" data-act="refresh" aria-label="Refresh">↻ Refresh</button><button class="sm" data-act="logout">Log out</button></div></header>
+    <div class="row"><small>${S.synced ? 'Updated ' + timeOf(S.synced) : ''}</small><button class="sm violet" data-act="history"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4v4.5h4.5"/><path d="M12 7.5V12l3 1.8"/></svg>History${S.trash && S.trash.length ? `<span class="notif" aria-label="${S.trash.length} recently deleted">${S.trash.length > 9 ? '9+' : S.trash.length}</span>` : ''}</button><button class="sm mint" data-act="refresh" aria-label="Refresh">↻ Refresh</button><button class="sm rose" data-act="modal" data-type="logout">Log out</button></div></header>
     ${S.err ? `<div class="banner bad" role="alert">${esc(S.err)}</div>` : ''}${S.msg ? `<div class="banner ok" role="status">${esc(S.msg)}</div>` : ''}${inner}`;
 }
 function loginView() {
@@ -190,16 +197,13 @@ function listView() {
         <div><b>${rmShort(e.budget)}</b><br><small>Budget</small></div></div>
       <div class="row" style="justify-content:space-between;min-height:30px">${e.pending ? `<span class="pill bad">${e.pending} waiting for approval</span>` : '<span></span>'}<span class="chev" aria-hidden="true">${ICON.chev}</span></div>
     </div>`).join('');
-  const trash = S.trash.length ? `<h2 style="margin-top:26px">Recently deleted</h2>
-    <p class="muted">Deleted events and their participant accounts are removed for good after 3 days. Undo brings everything back.</p>
-    <div class="card"><div class="list">${S.trash.map((t) => `<div><div class="grow"><b>${esc(t.name)}</b><br><small>${plural(t.members, 'participant account')} disabled · removed for good in <b>${left(t.purgeAt)}</b></small></div><button class="primary sm" data-act="undo" data-id="${t.id}">Undo delete</button></div>`).join('')}</div></div>` : '';
   const tabs = S.owner ? `<div class="tabs" role="tablist" style="margin-bottom:14px">
       <button class="${S.main !== 'admins' ? 'on' : ''}" data-act="main-tab" data-tab="events">Events</button>
       <button class="${S.main === 'admins' ? 'on' : ''}" data-act="main-tab" data-tab="admins">Sub admins${S.team && S.team.admins.length ? `<span class="cnt">${S.team.admins.length}</span>` : ''}</button></div>` : '';
   if (S.owner && S.main === 'admins') return tabs + teamView();
   return tabs + `<div class="row" style="margin-bottom:12px"><h1 class="grow" style="margin:0">${S.owner ? 'All events &amp; projects' : 'My events &amp; projects'}</h1><button class="primary" data-act="modal" data-type="create">+ New event</button></div>
     <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(290px,1fr))">${cards}</div>
-    ${S.events.length ? '' : '<div class="card center"><p class="muted">No events yet. Create one to get an invitation link.</p></div>'}${trash}
+    ${S.events.length ? '' : '<div class="card center"><p class="muted">No events yet. Create one to get an invitation link.</p></div>'}
     ${S.owner ? `<div class="card tight" style="margin-top:18px"><div class="row"><div class="grow"><b>Backup</b><br><small>Download a copy of all events and sub admin accounts as a JSON file now and then. Keep the file private: it contains the sub admin passwords.</small></div>
       <button class="sm" data-act="export">Export data</button><button class="sm" data-act="import-pick">Import…</button><input id="importFile" type="file" accept="application/json,.json" hidden></div></div>` : ''}`;
 }
@@ -261,14 +265,15 @@ function eventView() {
     : `<button class="primary block" style="margin-top:10px" ${canDraw ? '' : 'disabled'} data-act="modal" data-type="draw">Confirm &amp; start draw</button>
        <small>${canDraw ? (allSaved ? 'Everyone has saved a wishlist. ' : `${approved.length - saved} not saved yet. You can still start, they can save after the draw. `) + 'Only you will see who gives to whom.' : 'Needs at least 2 approved participants.'}${pending.length ? ` ${pending.length} waiting for approval will not be in the draw.` : ''}</small>`;
 
-  return `<div class="row" style="margin-bottom:14px"><button class="sm" data-act="back">← All events</button><h1 class="grow" style="margin:0">${esc(e.name)}</h1>
-      <span class="pill ${e.ended ? '' : e.drawn ? 'ok' : 'wait'}">${e.ended ? 'Ended' : e.drawn ? 'Drawn' : 'Collecting wishlists'}</span></div>
+  return `<div class="row" style="margin-bottom:14px"><button class="sm sky" data-act="back">← All events</button><h1 class="grow" style="margin:0">${esc(e.name)}</h1>
+      <button class="sm grey" data-act="modal" data-type="settings" title="${e.drawn || e.ended ? 'View event setup (locked after the draw)' : 'Event setup'}"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7H13"/><path d="M19 7h1.5"/><circle cx="16" cy="7" r="2.6"/><path d="M3.5 17H5"/><path d="M11 17h9.5"/><circle cx="8" cy="17" r="2.6"/></svg>Event setup</button></div>
     <div class="cards" style="margin-bottom:12px">
       <div class="stat"><b>${approved.length}/${e.max}</b>Approved</div>
       <div class="stat ${pending.length ? 'alert' : ''}"><b>${pending.length}</b>${pending.length ? 'Waiting for approval' : 'Pending'}</div>
       <div class="stat"><b>${saved}/${approved.length}</b>Saved</div><div class="stat"><b>${rmShort(e.budget)}</b>Budget each</div></div>
     <div class="grid2"><div>
-      <div class="card tight"><div class="row" style="margin-bottom:8px"><b class="grow" style="font-size:14px">Invitation link</b><small>${e.max - e.members.length > 0 ? plural(e.max - e.members.length, 'spot') + ' open' : 'Event is full'}</small></div>
+      <div class="card tight"><div class="row" style="margin-bottom:8px"><b class="grow" style="font-size:14px">Invitation link</b><small>${e.max - e.members.length > 0 ? plural(e.max - e.members.length, 'spot') + ' open' : 'Event is full'} · ${e.max} max</small>
+</div>
         <div class="link"><code id="linkText">${esc(inviteUrl(e))}</code><button class="primary sm" data-act="copy">Copy link</button></div></div>
       ${pairs}
       <div class="card">
@@ -279,26 +284,61 @@ function eventView() {
         </div>
         ${S.tab === 'approve' ? approvals : S.tab === 'reset' ? resetList : people}</div>
     </div><div>
-      <div class="card tight"><h3 style="margin:0 0 2px;font-size:15px">Wishlist</h3>
-        <div class="row" style="align-items:flex-end"><div class="grow"><label for="wMax" style="margin-top:4px">Max gifts</label><select id="wMax" ${e.drawn ? 'disabled' : ''}>${opts(10, e.wishMax)}</select></div>
-          <div class="grow"><label for="wMin" style="margin-top:4px">Min to save</label><select id="wMin" ${e.drawn ? 'disabled' : ''}>${opts(e.wishMax, e.wishMin)}</select></div>
-          <button class="primary sm" style="margin-bottom:3px" ${e.drawn ? 'disabled' : ''} data-act="save-wish">Save</button></div>
-        <div class="${S.note ? '' : 'err'}" style="margin:4px 0 0;min-height:0;color:var(--green);font-size:13px">${esc(S.note)}</div>
-        <small>${e.drawn ? 'Limits are locked after the draw.' : 'Raising the minimum sends people with fewer gifts back to "Not saved".'}</small>
-        <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px"><div class="row"><div class="grow"><b>Editing</b> <span class="pill ${e.wishLocked ? 'bad' : 'ok'}">${e.wishLocked ? 'Closed' : 'Open'}</span><br>
-          <small>${e.wishLocked ? 'Nobody can add, edit or save a wishlist until you reopen.' : 'After the draw, each save sends an update to the person gifting to them.'}</small></div>
-          <button class="sm ${e.wishLocked ? '' : 'danger'}" ${e.ended ? 'disabled' : ''} data-act="toggle-lock">${e.wishLocked ? 'Reopen' : 'Close editing'}</button></div></div></div>
+      <div class="card tight">
+        <div><div class="row"><div class="grow"><b>Allow wishlist editing</b><br>
+          <small>${e.wishLocked ? 'Off: nobody can add, edit or save a wishlist until you turn it on.' : 'On: after the draw, each save sends an update to the person gifting to them.'}</small></div>
+          <span class="sw-lbl ${e.wishLocked ? '' : 'on'}">${e.wishLocked ? 'Off' : 'On'}</span><button type="button" class="switch ${e.wishLocked ? '' : 'on'}" role="switch" aria-checked="${!e.wishLocked}" aria-label="Allow wishlist editing" ${e.ended ? 'disabled' : ''} data-act="modal" data-type="wish-toggle"><i></i></button></div></div></div>
       <div class="card"><h3 style="margin-bottom:0">Draw</h3>
         ${steps.map(([t, d]) => `<div class="check ${d ? 'done' : ''}"><span class="dot">${d ? '✓' : ''}</span><div><b>${t}</b></div></div>`).join('')}
         ${drawBox}</div>
     </div></div>
-    <div class="row" style="justify-content:flex-end;margin-top:18px"><small>You can undo a delete within 3 days.</small><button class="danger solid" data-act="modal" data-type="delete">Delete event…</button></div>`;
+    `;
 }
 
 function modalView() {
   const m = S.modal, e = S.ev;
   const box = (title, inner, actions) => `<div class="overlay" data-act="close-modal" data-self><div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2>${inner}
     <div class="err" role="alert">${esc(m.err || '')}</div><div class="row" style="margin-top:8px">${actions}<button data-act="close-modal">Cancel</button></div></div></div>`;
+  if (m.type === 'settings') {
+    const locked = e.drawn || e.ended, on = !!m.edit && !locked, dis = on ? '' : 'disabled';
+    const top = locked
+      ? `<p class="note" style="margin-top:0">🔒 <b>Locked after the draw.</b> Use <b>Restart</b> in the Draw box to edit these again.</p>`
+      : on ? '<p class="muted" style="margin-top:0">Change what you need, then press <b>Save changes</b>. The invitation link stays the same and nobody is removed.</p>'
+        : `<div class="row" style="margin-bottom:6px"><span class="muted grow">These are the current event setup. Press <b>Edit</b> to change them.</span><button class="sm warm" data-act="settings-edit"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>Edit</button></div>`;
+    return box('Event setup', `${top}
+    <form data-act="save-settings" id="settingsForm">
+    <label for="sName">Event or project name *</label><input id="sName" maxlength="80" value="${esc(e.name)}" required ${dis}>
+    <label for="sDesc">Short description</label><input id="sDesc" maxlength="120" value="${esc(e.desc || '')}" ${dis}>
+    <div class="row" style="align-items:flex-start"><div class="grow"><label for="sMax">Number of participants *</label><input id="sMax" type="number" min="2" max="200" value="${e.max}" ${dis}></div>
+      <div class="grow"><label for="sBud">Gift budget (RM) *</label><input id="sBud" type="number" min="1" step="1" value="${e.budget}" ${dis}></div></div>
+    <div class="row" style="align-items:flex-start"><div class="grow"><label for="sWish">Maximum gifts *</label><select id="sWish" ${dis}>${opts(10, e.wishMax)}</select></div>
+      <div class="grow"><label for="sMin">Minimum gifts to save *</label><select id="sMin" ${dis}>${opts(e.wishMax, e.wishMin)}</select></div></div>
+    </form>
+    <small>${e.members.length} of ${e.max} spots are used${on ? '. The headcount cannot go below the people already in.' : '.'}</small>
+    <div style="border-top:1px solid var(--line);margin-top:16px;padding-top:6px">
+      <button type="button" class="acc" data-act="del-toggle" aria-expanded="${!!m.delOpen}"><span class="grow">Delete this event<br><small>${m.delOpen ? 'Click to hide the delete button.' : 'Click here to show the delete button.'}</small></span><span class="acc-arrow ${m.delOpen ? 'open' : ''}" aria-hidden="true">▾</span></button>
+      ${m.delOpen ? '<div class="acc-body"><small class="grow">You can undo a delete within 3 days.</small><button class="danger solid sm" data-act="modal" data-type="delete">Delete event…</button></div>' : ''}
+    </div>`,
+      on ? '<button class="primary" data-act="save-settings">Save changes</button>' : '');
+  }
+  if (m.type === 'wish-toggle') {
+    const turnOff = !e.wishLocked;
+    const saved = e.members.filter((x) => x.status === 'approved' && x.submitted).length, open = e.members.filter((x) => x.status === 'approved' && !x.submitted).length;
+    return turnOff
+      ? box('Turn off wishlist editing?', `<ul class="muted"><li>Nobody can add, edit or save a wishlist until you turn it back on.</li><li>Participants see "Wishlist editing is closed".</li>${open ? `<li><b>${plural(open, 'participant')}</b> ${open === 1 ? 'has' : 'have'} not saved a wishlist yet and cannot until you turn it on.</li>` : ''}<li>Wishlists already saved${saved ? ' (' + saved + ')' : ''} stay as they are.</li></ul>`, '<button class="danger solid" data-act="toggle-lock">Turn off</button>')
+      : box('Turn on wishlist editing?', `<ul class="muted"><li>Participants can add, edit and save their wishlist again.</li>${e.drawn ? '<li>After the draw, each save sends an update to the person gifting to them.</li>' : ''}</ul>`, '<button class="primary" data-act="toggle-lock">Turn on</button>');
+  }
+  if (m.type === 'history') {
+    const ended = (S.events || []).filter((x) => x.ended), gone = S.trash || [];
+    const day = (t) => t ? new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    const list = m.tab === 'ended'
+      ? (ended.length ? `<div class="list">${ended.map((x) => `<div><div class="grow"><b>${esc(x.name)}</b><br><small>Ended${x.endedAt ? ' ' + day(x.endedAt) : ''} · ${plural(x.approved, 'participant')}${x.createdAt ? ' · created ' + day(x.createdAt) : ''}</small></div><button class="sm" data-act="open" data-id="${x.id}">Open</button></div>`).join('')}</div>` : '<p class="muted">No ended events yet. An event appears here after you end it.</p>')
+      : (gone.length ? `<p class="muted"><small>Deleted events and their participant accounts are removed for good after 3 days. Undo brings everything back.</small></p><div class="list">${gone.map((t) => `<div><div class="grow"><b>${esc(t.name)}</b><br><small>${plural(t.members, 'participant account')} disabled · removed for good in <b>${left(t.purgeAt)}</b></small></div><button class="primary sm" data-act="undo" data-id="${t.id}">Undo delete</button></div>`).join('')}</div>` : '<p class="muted">Nothing deleted recently.</p>');
+    return box('History', `<div class="tabs" role="tablist" style="margin-bottom:12px">
+      <button class="${m.tab === 'deleted' ? 'on' : ''}" data-act="history-tab" data-tab="deleted">Recently deleted${gone.length ? `<span class="tabn">${gone.length}</span>` : ''}</button>
+      <button class="${m.tab === 'ended' ? 'on' : ''}" data-act="history-tab" data-tab="ended">Ended events<span class="cnt">${ended.length}</span></button></div>${list}`, '');
+  }
+  if (m.type === 'logout') return box('Log out?', `<p class="muted">You will be signed out of the admin console. You need your email and password to log in again.</p>`, '<button class="danger solid" data-act="logout">Log out</button>');
   if (m.type === 'del-admin') { const a = ((S.team && S.team.admins) || []).find((x) => x.id === m.id);
     return box(`Remove ${a ? a.email : 'sub admin'}?`, `<p class="muted">They are logged out right away and can no longer log in. Their events and projects are not deleted: they move to you.</p>`, '<button class="danger solid" data-act="del-admin" data-id="' + m.id + '">Remove sub admin</button>'); }
   if (m.type === 'reset-admin') { const a = ((S.team && S.team.admins) || []).find((x) => x.id === m.id);
@@ -320,7 +360,7 @@ function modalView() {
   if (m.type === 'draw') { const a = e.members.filter((x) => x.status === 'approved'); const ns = a.filter((x) => !x.submitted).length;
     return box('Start the draw?', `<ul class="muted"><li>${a.length} participants get a random recipient. Nobody draws themselves.</li><li>Only you can see who gives to whom. Participants see only their own recipient.</li><li>The participant list locks. Wishlists stay open until you close editing.</li><li>When someone saves after the draw, the person gifting to them gets an update.</li>${ns ? `<li>${ns} have not saved a wishlist yet. They can save after the draw.</li>` : ''}</ul>`, '<button class="primary" data-act="draw">Start draw</button>'); }
   if (m.type === 'restart') { const n = e.members.length;
-    return box('Restart the event?', `<ul class="muted"><li>The draw is cancelled. Everyone's recipient is cleared and every envelope closes.</li><li>The event goes back to collecting. New people can join with the invitation link, and you can approve or remove people again.</li><li>Saved wishlists stay. You can change the gift limits again.</li><li>When you are ready, start a new draw.</li></ul>
+    return box('Restart the event?', `<ul class="muted"><li><b>Nobody is removed.</b> Every participant stays in the event, with their wishlist.</li><li>The draw is cancelled. Everyone's recipient is cleared and every envelope closes.</li><li>The event goes back to collecting. New people can join with the invitation link, and you can approve or remove people again.</li><li>Saved wishlists stay. You can change the gift limits again.</li><li>When you are ready, start a new draw.</li></ul>
       <label for="rMax">Number of participants (now ${n} of ${e.max})</label><input id="rMax" type="number" min="${Math.max(2, n)}" max="200" value="${e.max}"><small>Raise this if you want to add more people.</small>`, '<button class="primary" data-act="restart">Restart</button>'); }
   if (m.type === 'end') return box(`End “${e.name}”?`, `<p class="muted">Participant accounts are one-time and only work for this event. Ending it closes all ${e.members.filter((x) => x.status === 'approved').length} accounts, and nobody can log in again. This cannot be undone.</p>`, '<button class="danger solid" data-act="end">End event</button>');
   return '';

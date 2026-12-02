@@ -173,3 +173,67 @@ body.xmas .phone{position:relative}
 /* the card and its corner pieces share one box; the pieces are placed around it */
 .phone-wrap{position:relative;max-width:420px;margin:28px auto 0}
 .phone-wrap .phone{margin:0}
+.ico{vertical-align:-3px;margin-right:6px}
+button.warm:hover:not(:disabled){background:#F7E6B5;border-color:var(--gold-d)}
+button.warm:disabled{opacity:.55}
+button.grey{background:#EEF0F4;border:2px solid #8C94AB;color:#2F3550;font-weight:600}
+button.grey:hover:not(:disabled){background:#E3E6EE;border-color:#6F7791}
+/* on / off toggle switch */
+button.switch{position:relative;flex:none;width:48px;height:28px;padding:0;border-radius:999px;border:0;background:#C3C8D6;transition:background .2s}
+button.switch i{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(20,23,43,.3);transition:transform .2s var(--ease)}
+button.switch.on{background:var(--green)}
+button.switch.on i{transform:translateX(20px)}
+button.switch:hover:not(:disabled){transform:none;background:#B2B8C9}
+button.switch.on:hover:not(:disabled){background:#0B8A5F}
+button.switch:disabled{opacity:.5;cursor:not-allowed}
+button.switch:focus-visible{outline:3px solid rgba(14,159,110,.35);outline-offset:2px}
+.sw-lbl{font-size:13px;font-weight:700;color:var(--muted);min-width:22px;text-align:right}
+.sw-lbl.on{color:var(--green)}
+/* settings window: fields look locked (grey) until Edit is pressed */
+#settingsForm input:disabled,#settingsForm select:disabled{background:#F0F1F5;border-color:#E3E5EC;color:#6B7189;-webkit-text-fill-color:#6B7189;opacity:1;cursor:not-allowed;box-shadow:none}
+#settingsForm select:disabled{background-image:none;-webkit-appearance:none;appearance:none}
+/* light colours so the top buttons are easy to tell apart */
+button.sky{background:#E7F0FE;border:1.5px solid #A9C3F2;color:#1E3F8C;font-weight:600}
+button.sky:hover:not(:disabled){background:#D7E5FC;border-color:#7FA3E8}
+button.mint{background:#E2F6EB;border:1.5px solid #9FD9BA;color:#0B6847;font-weight:600}
+button.mint:hover:not(:disabled){background:#D0F0DF;border-color:#6FC49A}
+button.rose{background:#FDEBEC;border:1.5px solid #F0B3B7;color:#A3252B;font-weight:600}
+button.rose:hover:not(:disabled){background:#FADADC;border-color:#E58C92}
+/* drop shadow on the four summary cards */
+.stat{box-shadow:0 10px 20px -10px rgba(140,100,20,.38),0 2px 5px rgba(20,23,43,.07)}
+.stat.alert{box-shadow:inset 0 0 0 1.5px var(--gold),0 10px 20px -10px rgba(140,100,20,.38),0 2px 5px rgba(20,23,43,.07)}
+/* hover: the summary cards lift a little and the shadow grows */
+.stat{transition:transform .25s var(--ease),box-shadow .25s var(--ease),background .25s var(--ease)}
+.stat:hover{transform:translateY(-4px);background:#F8EBC8;box-shadow:0 18px 28px -12px rgba(140,100,20,.5),0 3px 8px rgba(20,23,43,.09)}
+.stat.alert:hover{background:#F9E6B6;box-shadow:inset 0 0 0 1.5px var(--gold),0 18px 28px -12px rgba(140,100,20,.5),0 3px 8px rgba(20,23,43,.09)}
+@media(prefers-reduced-motion:reduce){.stat:hover,.stat.alert:hover{transform:none}}
+/* hover on every card and every button */
+.card,.gift{transition:transform .3s var(--ease),box-shadow .3s var(--ease),border-color .3s var(--ease)}
+.card:hover{transform:translateY(-3px);border-color:#E0C77A;box-shadow:0 18px 32px -16px rgba(20,23,43,.3)}
+.card.tight:hover,.card.flat:hover{transform:translateY(-2px);box-shadow:0 12px 24px -14px rgba(20,23,43,.28)}
+.gift:hover{transform:translateY(-2px);border-color:#E0C77A;box-shadow:0 10px 20px -12px rgba(20,23,43,.3)}
+button:hover:not(:disabled){box-shadow:0 8px 16px -9px rgba(20,23,43,.32)}
+button:active:not(:disabled){transform:translateY(0) scale(.97);box-shadow:none;transition-duration:.08s}
+button.green:hover:not(:disabled){background:#0B8A5F;border-color:#0B8A5F;color:#fff}
+button.danger:hover:not(:disabled){background:#FFD9DB;border-color:#EE9DA2;color:#C4262C}
+button.danger.solid:hover:not(:disabled){color:#fff}
+button.switch:hover:not(:disabled){box-shadow:none}
+@media(prefers-reduced-motion:reduce){.card:hover,.card.tight:hover,.card.flat:hover,.gift:hover,button:active:not(:disabled){transform:none}}
+/* admin top bar stays at the top while scrolling */
+header.top{position:sticky;top:0;z-index:30;margin-inline:-16px;padding:12px 16px;margin-bottom:18px;background:rgba(244,244,242,.94);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:0 10px 16px -14px rgba(20,23,43,.35)}
+/* light outline on the four summary cards */
+.stat{border:1.5px solid #EBD9A3}
+.stat:hover{border-color:#DDBF6E}
+.stat.alert{border-color:var(--gold)}
+/* drop-down section (Delete this event) */
+button.acc{display:flex;align-items:center;width:100%;padding:10px 8px;border:0;border-radius:10px;background:none;color:var(--strong);font-weight:600;text-align:left}
+button.acc:hover:not(:disabled){background:#F3F4F8;transform:none;box-shadow:none}
+.acc-arrow{display:inline-block;transition:transform .25s var(--ease);color:var(--muted);font-size:16px}
+.acc-arrow.open{transform:rotate(180deg)}
+.acc-body{display:flex;align-items:center;gap:12px;padding:8px 8px 4px;animation:pop .25s var(--ease)}
+button.acc small{font-weight:400;line-height:1.35}
+button.violet{background:#F0EBFD;border:1.5px solid #C4B3F0;color:#4B2E9E;font-weight:600}
+button.violet:hover:not(:disabled){background:#E5DCFA;border-color:#A28BE6}
+/* red circle notification on the History button */
+button.violet{position:relative}
+.notif{position:absolute;top:-8px;right:-8px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#E5484D;color:#fff;font-size:11px;font-weight:700;line-height:16px;text-align:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(229,72,77,.45);pointer-events:none}
