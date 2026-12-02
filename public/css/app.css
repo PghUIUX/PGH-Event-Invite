@@ -244,3 +244,77 @@ button.iconbtn{background:none;border:0;box-shadow:none;border-radius:6px;width:
 button.iconbtn:hover:not(:disabled){background:none;border:0;box-shadow:none;color:var(--gold-text);transform:scale(1.2)}
 button.iconbtn:active:not(:disabled){transform:scale(1)}
 button.iconbtn:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+
+/* icon-only button (Log out) */
+button.icononly{padding:6px 11px}
+button.icononly .ico{margin:0;vertical-align:-3px}
+
+/* ---------- super admin dark mode ---------- */
+body.super.dark{
+  --bg:#0F1226;--bg2:#1A1E3A;--ink:#C3C8E4;--strong:#F2F4FF;--muted:#9AA1C4;--gold-text:#EBC86B;--tint:#262B52;--line:#2F3560;
+  --green-t:#14382D;--red-t:#412029;--amber-t:#3A3116;--shadow:0 1px 2px rgba(0,0,0,.35),0 14px 34px -18px rgba(0,0,0,.7);
+  color-scheme:dark;
+}
+body.super.dark button{background:#232850;border-color:#363D70;color:var(--strong)}
+body.super.dark button:hover:not(:disabled){background:#2D3466;border-color:var(--gold)}
+body.super.dark button.primary{background:var(--gold);border-color:transparent;color:#0E1020}
+body.super.dark button.primary:hover:not(:disabled){background:#E6B93C}
+body.super.dark button.green{background:var(--green);border-color:var(--green);color:#fff}
+body.super.dark button.green:hover:not(:disabled){background:#12B57F;border-color:#12B57F}
+body.super.dark button.danger{background:#43202A;border-color:#7A3441;color:#FFB4B9}
+body.super.dark button.danger:hover:not(:disabled){background:#552935;border-color:#A24655;color:#FFC9CD}
+body.super.dark button.danger.solid{background:#D92D20;border-color:#D92D20;color:#fff}
+body.super.dark button.danger.solid:hover:not(:disabled){background:#EF4638;border-color:#EF4638;color:#fff}
+body.super.dark button.warm{background:var(--amber-t);border-color:var(--gold);color:var(--gold-text)}
+body.super.dark button.warm:hover:not(:disabled){background:var(--gold);color:#0E1020}
+body.super.dark button.sky{background:#1F2D55;border-color:#3F5CAD;color:#B4CAFF}
+body.super.dark button.sky:hover:not(:disabled){background:#283A6C;border-color:#6485D6}
+body.super.dark button.mint{background:#133B2D;border-color:#2E7D5C;color:#9DE8C9}
+body.super.dark button.mint:hover:not(:disabled){background:#1A4D3B;border-color:#46A87F}
+body.super.dark button.rose{background:#44212B;border-color:#8E3B49;color:#FFB7BC}
+body.super.dark button.rose:hover:not(:disabled){background:#582B38;border-color:#BB5566}
+body.super.dark button.violet{background:#2E2658;border-color:#5C4BAA;color:#CDC0FF}
+body.super.dark button.violet:hover:not(:disabled){background:#3A3170;border-color:#8470DA}
+body.super.dark button.grey{background:#2A3058;border:2px solid #6A74A8;color:#E1E5FA}
+body.super.dark button.grey:hover:not(:disabled){background:#343B6C;border-color:#8F99CF}
+body.super.dark button.iconbtn{background:none;border:0;color:#C3C8E4}
+body.super.dark button.iconbtn:hover:not(:disabled){background:none;color:var(--gold-text)}
+body.super.dark button.acc{background:none;border:0;color:var(--strong)}
+body.super.dark button.acc:hover:not(:disabled){background:rgba(255,255,255,.06)}
+body.super.dark button.switch{background:#4B5382;border:0}
+body.super.dark button.switch:hover:not(:disabled){background:#5D669A}
+body.super.dark button.switch.on{background:var(--green)}
+body.super.dark button.switch.on:hover:not(:disabled){background:#12B57F}
+body.super.dark .tabs button{background:transparent;border:0;color:var(--ink)}
+body.super.dark .tabs button:hover:not(:disabled){background:rgba(255,255,255,.08)}
+body.super.dark .tabs button.on{background:#3A4180;color:#fff;box-shadow:0 1px 6px rgba(0,0,0,.4)}
+body.super.dark .link button{background:var(--gold);border-color:transparent;color:#0E1020}
+body.super.dark input,body.super.dark select{background:#12152D;border-color:#363D70;color:var(--strong)}
+body.super.dark input:focus,body.super.dark select:focus{border-color:var(--gold)}
+body.super.dark input::placeholder{color:#6F77A0}
+body.super.dark #settingsForm input:disabled,body.super.dark #settingsForm select:disabled{background:#161A33;border-color:#2B3158;color:#8E96BC;-webkit-text-fill-color:#8E96BC}
+body.super.dark .banner.bad{color:#FFB4B9}
+body.super.dark .banner.ok{color:#9DE8C9}
+body.super.dark .note{color:#F0D58F}
+body.super.dark .note.g{color:#9DE8C9}
+body.super.dark .pill.wait{color:#F0C867}
+body.super.dark header.top{background:rgba(15,18,38,.92);border-bottom-color:#2B3160;box-shadow:0 10px 16px -14px rgba(0,0,0,.7)}
+body.super.dark .brand small.sa-badge{background:#2B3170;color:#CBD1FF;border-color:#4C55AC}
+body.super.dark .stat{background:#232850;border-color:#3A4180;box-shadow:0 10px 20px -10px rgba(0,0,0,.6),0 2px 5px rgba(0,0,0,.3)}
+body.super.dark .stat:hover{background:#2C3366;border-color:#5560B8;box-shadow:0 18px 28px -12px rgba(0,0,0,.7),0 3px 8px rgba(0,0,0,.35)}
+body.super.dark .stat.alert{background:var(--amber-t);border-color:var(--gold)}
+body.super.dark .stat.alert:hover{background:#4A3E1A}
+body.super.dark .card:hover,body.super.dark .gift:hover{border-color:#565DA8}
+body.super.dark .card.ev:hover{border-color:var(--gold)}
+body.super.dark .gift{background:#1F2347}
+body.super.dark .overlay{background:rgba(4,5,14,.7)}
+body.super.dark .modal{border-color:#363D70;box-shadow:0 30px 60px -30px rgba(0,0,0,.9)}
+body.super.dark .notif{border-color:var(--bg)}
+body.super.dark .check .dot{border-color:#444B80}
+body.super.dark code{color:var(--strong)}
+body.super.dark .tabs{background:#232850}
+body.super.dark .link{background:#232850}
+body.super.dark .avatar,body.super.dark .chev{background:#2A3060;color:var(--gold-text)}
+body.super.dark .card.ev:hover .chev{background:var(--gold);color:#0E1020}
+body.super.dark .brand small.sa-badge{padding:3px 12px;border:1px solid #4C55AC;border-radius:999px;letter-spacing:1px}
+body.super.dark .brand small.sa-badge::before{display:none}

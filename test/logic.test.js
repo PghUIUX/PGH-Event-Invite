@@ -529,3 +529,12 @@ test('event setup can be edited before the draw, are locked after it, and unlock
   assert.equal((await ok(db, 'PATCH', path, { token, body: { ...good, name: 'After restart' } })).name, 'After restart');
   await fail(db, 'PATCH', path, 401, { body: good });
 });
+
+test('login tells the screen whether it is the super admin, so every page can show the right theme', async () => {
+  const { db } = setup();
+  const boss = await ok(db, 'POST', '/api/admin/login', { body: { email: 'boss@pgh.test', password: 'correct horse' } });
+  assert.equal(boss.owner, true);
+  await ok(db, 'POST', '/api/admin/admins', { token: boss.token, body: { email: 'sub@pgh.test', password: 'sub-password' } });
+  const sub = await ok(db, 'POST', '/api/admin/login', { body: { email: 'sub@pgh.test', password: 'sub-password' } });
+  assert.equal(sub.owner, false);
+});

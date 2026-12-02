@@ -2,6 +2,9 @@ import { api } from './api.js';
 import { esc, rm, rmShort, pad, ini, timeOf, plural, opts, val, ICON, get, set, paint } from './util.js';
 
 const KEY = 'gx-admin';
+// Dark mode is a choice for the super admin only, remembered in this browser.
+let dark = false;
+try { dark = localStorage.getItem('gx-dark') === '1'; } catch { /* storage blocked */ }
 const AUTO_REFRESH_MS = 45000;
 const tok = () => get(KEY);
 
@@ -11,7 +14,7 @@ let timer = null;
 
 export function start(el, parts) {
   root = el;
-  S = { view: tok() ? 'loading' : 'login', route: parts, events: [], trash: [], ev: null, tab: 'people', modal: null, err: '', note: '', info: '', synced: null, busy: false, setup: false, noAdmin: false };
+  S = { owner: !!tok() && get('gx-owner') === '1', view: tok() ? 'loading' : 'login', route: parts, events: [], trash: [], ev: null, tab: 'people', modal: null, err: '', note: '', info: '', synced: null, busy: false, setup: false, noAdmin: false };
   clearInterval(timer);
   timer = setInterval(() => { if (tok() && !S.modal && !S.busy && !document.hidden) load(true); }, AUTO_REFRESH_MS);
   if (tok()) load(); else status();
@@ -20,21 +23,21 @@ async function status() {
   try { const r = await api('/api/admin/status'); S.setup = !!r.canSetup; S.noAdmin = !r.configured && !r.canSetup; } catch (e) { S.err = e.message; }
   draw();
 }
-export function stop() { clearInterval(timer); root = null; S = null; }
+export function stop() { clearInterval(timer); document.body.classList.remove('super', 'dark'); root = null; S = null; }
 
 /* ---------- data ---------- */
 async function load(quiet) {
   if (!S) return;
   try {
     if (S.route[0] === 'event') { S.ev = await api(`/api/admin/events/${S.route[1]}`, { token: tok() }); S.view = 'event'; }
-    else { const r = await api('/api/admin/events', { token: tok() }); S.events = r.events; S.trash = r.trash; S.owner = r.owner; S.view = 'list'; if (r.owner && S.main === 'admins') S.team = await api('/api/admin/admins', { token: tok() }); }
+    else { const r = await api('/api/admin/events', { token: tok() }); S.events = r.events; S.trash = r.trash; S.owner = r.owner; set('gx-owner', r.owner ? '1' : ''); S.view = 'list'; if (r.owner && S.main === 'admins') S.team = await api('/api/admin/admins', { token: tok() }); }
     S.synced = Date.now();
     if (!quiet) S.err = '';
   } catch (e) { fail(e, quiet); }
   draw();
 }
 function fail(e, quiet) {
-  if (e.status === 401) { set(KEY, null); S.view = 'login'; S.err = quiet ? '' : e.message; return; }
+  if (e.status === 401) { set(KEY, null); set('gx-owner', ''); S.owner = false; S.view = 'login'; S.err = quiet ? '' : e.message; return; }
   // Only a missing event sends you back to the list. Any other "not found" means this server does not have the
   // action yet (it was not restarted or redeployed), so say that and stay on the page.
   if (e.status === 404 && S.route[0] === 'event' && /event not found/i.test(e.message)) { location.hash = '#/admin'; return; }
@@ -58,7 +61,7 @@ export async function act(name, el) {
   switch (name) {
     case 'login': return run(async () => {
       const r = await api('/api/admin/login', { method: 'POST', body: { email: val('email'), password: val('password') } });
-      set(KEY, r.token); S.view = 'loading'; await load();
+      set(KEY, r.token); set('gx-owner', r.owner ? '1' : ''); S.owner = !!r.owner; S.view = 'loading'; await load();
     }, { keepModal: true });
     case 'setup': return run(async () => {
       if (val('sPass') !== val('sPass2')) throw new Error('The two passwords do not match.');
@@ -85,7 +88,8 @@ export async function act(name, el) {
       S.msg = 'Backup downloaded. Keep the file private.';
     });
     case 'import-pick': return document.getElementById('importFile')?.click();
-    case 'logout': try { await post('/api/admin/logout'); } catch { /* already out */ } set(KEY, null); S.modal = null; location.hash = '#/admin'; S.view = 'login'; return draw();
+    case 'dark': dark = !dark; try { localStorage.setItem('gx-dark', dark ? '1' : '0'); } catch { /* storage blocked */ } return draw();
+    case 'logout': try { await post('/api/admin/logout'); } catch { /* already out */ } set(KEY, null); set('gx-owner', ''); S.owner = false; S.modal = null; location.hash = '#/admin'; S.view = 'login'; return draw();
     case 'refresh': return load();
     case 'open': location.hash = `#/admin/event/${d.id}`; return;
     case 'back': location.hash = '#/admin'; return;
@@ -157,12 +161,15 @@ const inviteUrl = (e) => `${location.origin}${location.pathname.replace(/admin[/
 /* ---------- views ---------- */
 function draw() {
   if (!root || !S) return;
+  const sa = !!S.owner && S.view !== 'login';
+  document.body.classList.toggle('super', sa); // the super admin console has its own colours
+  document.body.classList.toggle('dark', sa && dark);
   const body = S.view === 'login' ? loginView() : S.view === 'loading' ? '<div class="loading">Loading…</div>' : (shell(S.view === 'event' ? eventView() : listView()));
   paint(root, body + (S.modal ? modalView() : ''), !!(S.err || (S.modal && S.modal.err)));
 }
 function shell(inner) {
-  return `<header class="top"><div class="brand"><b>PGH 收金哥</b><small>${S.owner ? 'Super admin console' : 'Admin console'}</small></div>
-    <div class="row"><small>${S.synced ? 'Updated ' + timeOf(S.synced) : ''}</small><button class="sm violet" data-act="history"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4v4.5h4.5"/><path d="M12 7.5V12l3 1.8"/></svg>History${S.trash && S.trash.length ? `<span class="notif" aria-label="${S.trash.length} recently deleted">${S.trash.length > 9 ? '9+' : S.trash.length}</span>` : ''}</button><button class="sm mint" data-act="refresh" aria-label="Refresh">↻ Refresh</button><button class="sm rose" data-act="modal" data-type="logout">Log out</button></div></header>
+  return `<header class="top"><div class="brand"><b>PGH 收金哥</b><small class="${S.owner ? 'sa-badge' : ''}">${S.owner ? 'Super admin console' : 'Admin console'}</small></div>
+    <div class="row"><small>${S.synced ? 'Updated ' + timeOf(S.synced) : ''}</small><button class="sm violet" data-act="history"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4v4.5h4.5"/><path d="M12 7.5V12l3 1.8"/></svg>History${S.trash && S.trash.length ? `<span class="notif" aria-label="${S.trash.length} recently deleted">${S.trash.length > 9 ? '9+' : S.trash.length}</span>` : ''}</button>${S.owner ? `<button class="sm grey icononly" data-act="dark" title="${dark ? 'Light mode' : 'Dark mode'}" aria-label="${dark ? 'Switch to light mode' : 'Switch to dark mode'}" aria-pressed="${dark}">${dark ? '<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>' : '<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>'}</button>` : ''}<button class="sm mint icononly" data-act="refresh" title="Refresh" aria-label="Refresh"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></button><button class="sm rose icononly" data-act="modal" data-type="logout" title="Log out" aria-label="Log out"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg></button></div></header>
     ${S.err ? `<div class="banner bad" role="alert">${esc(S.err)}</div>` : ''}${S.msg ? `<div class="banner ok" role="status">${esc(S.msg)}</div>` : ''}${inner}`;
 }
 function loginView() {

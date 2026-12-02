@@ -174,7 +174,7 @@ route('POST', '/api/admin/setup', async (c) => {
   if (pw.length < 8 || pw.length > 100) bad('Password must be 8 to 100 characters.');
   const salt = rnd(8);
   c.db.admin = { email: await sha(email), salt, hash: await sha(salt + pw) };
-  return { token: newSession(c.db, { role: 'admin', owner: true },12 * 60 * MIN, c.now) };
+  return { token: newSession(c.db, { role: 'admin', owner: true }, 12 * 60 * MIN, c.now), owner: true };
 });
 route('POST', '/api/admin/login', async (c) => {
   if (!hasAdmin(c)) bad('Create the admin account first.', 503);
@@ -198,7 +198,7 @@ route('POST', '/api/admin/login', async (c) => {
     bad('Email or password is wrong.', 401);
   }
   f.n = 0;
-  return { token: newSession(c.db, { role: 'admin', owner, adminId: extra ? extra.id : null }, 12 * 60 * MIN, c.now) };
+  return { token: newSession(c.db, { role: 'admin', owner, adminId: extra ? extra.id : null }, 12 * 60 * MIN, c.now), owner };
 });
 route('POST', '/api/admin/logout', (c) => { delete c.db.sessions[c.token]; });
 
