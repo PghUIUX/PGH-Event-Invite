@@ -3,7 +3,7 @@
 //   ADMIN_EMAIL=... ADMIN_PASSWORD=... npm start   to set the admin yourself
 import http from 'node:http';
 import fs from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webcrypto } from 'node:crypto';
@@ -27,7 +27,7 @@ let last = JSON.stringify(db);
 let chain = Promise.resolve();
 const locked = (fn) => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ico': 'image/x-icon' };
 
 http.createServer(async (req, res) => {
   try {
@@ -48,9 +48,12 @@ http.createServer(async (req, res) => {
       return res.end(JSON.stringify(out.json));
     }
     let rel = decodeURIComponent(url.pathname);
-    if (rel === '/') rel = '/index.html';
-    const file = path.normalize(path.join(pub, rel));
+    let file = path.normalize(path.join(pub, rel));
     if (!file.startsWith(pub)) { res.writeHead(403); return res.end('Forbidden'); }
+    if (existsSync(file) && statSync(file).isDirectory()) { // /admin -> /admin/ -> admin/index.html
+      if (!rel.endsWith('/')) { res.writeHead(301, { Location: rel + '/' + url.search }); return res.end(); }
+      file = path.join(file, 'index.html');
+    }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
     res.end(await fs.readFile(file));
   } catch { res.writeHead(404); res.end('Not found'); }

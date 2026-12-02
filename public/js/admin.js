@@ -151,7 +151,8 @@ function copyLink(btn) {
   };
   try { navigator.clipboard.writeText(url).then(done, fallback); } catch { fallback(); }
 }
-const inviteUrl = (e) => `${location.origin}${location.pathname}#/join/${e.code}`;
+// The admin page lives at .../admin/, the participants' link is on the main page.
+const inviteUrl = (e) => `${location.origin}${location.pathname.replace(/admin[/]?(index[.]html)?$/, '')}#/join/${e.code}`;
 
 /* ---------- views ---------- */
 function draw() {

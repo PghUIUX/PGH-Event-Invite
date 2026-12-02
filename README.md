@@ -18,7 +18,7 @@ worker/   the Cloudflare Worker: serves /public and the data API
 3. **Add the admin login as secrets.** Open the Worker > **Settings > Variables and Secrets > Add**, type **Secret**:
    - `ADMIN_EMAIL` = the email you will log in with
    - `ADMIN_PASSWORD` = a long password
-4. Open `https://pgh-event-invite.YOUR-NAME.workers.dev/#/admin` (the exact address is shown on the Worker page) and log in.
+4. Open `https://pgh-event-invite.YOUR-NAME.workers.dev/admin/` (the exact address is shown on the Worker page) and log in.
 
 Invitation links look like `https://pgh-event-invite.YOUR-NAME.workers.dev/#/join/year-0081` and open on any phone.
 
@@ -28,9 +28,15 @@ GitHub Pages is not used any more. If you turned it on earlier, switch it off un
 
 ## How it works
 
+## Two links
+
+- **Admin page:** `https://YOUR-SITE/admin/`. Keep this one to yourself. It is a separate page, so participants never receive the admin screens.
+- **Participants:** the invitation link from each event, like `https://YOUR-SITE/#/join/abc-1234`. The main page has no admin button. Old `#/admin` links still work: they are sent on to `/admin/`.
+- Hiding the admin address is only convenience. What protects the admin is the login (and the lockout after wrong tries).
+
 | Who | What they can do |
 |---|---|
-| **Admin** (`#/admin`) | Create events, copy the invitation link, approve or reject people, set the gift limits, close or reopen wishlist editing, run the draw and restart it (to add more people), see who gives to whom, end or delete an event (3-day undo), export or import a JSON backup. |
+| **Admin** (`/admin/`) | Create events, copy the invitation link, approve or reject people, set the gift limits, close or reopen wishlist editing, run the draw and restart it (to add more people), see who gives to whom, end or delete an event (3-day undo), export or import a JSON backup. |
 | **Participant** (invitation link) | Join only through the link. After approval, save a wishlist (up to the admin's maximum, at least the minimum). After the draw, open the envelope, and keep editing the wishlist until the admin closes editing. Each save sends an update to the person gifting to them. |
 
 Accounts are one-time: they work only for the event whose link was used, and they close when the admin ends the event.
@@ -51,7 +57,7 @@ Accounts are one-time: they work only for the event whose link was used, and the
 Needs Node 20 or newer. No install step.
 
 ```bash
-npm start      # open http://localhost:8080  (admin: admin@example.com / admin123)
+npm start      # participants: http://localhost:8080   admin: http://localhost:8080/admin/  (admin@example.com / admin123)
 npm test       # runs the tests
 ```
 
