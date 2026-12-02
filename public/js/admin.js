@@ -7,6 +7,9 @@ let dark = false;
 try { dark = localStorage.getItem('gx-dark') === '1'; } catch { /* storage blocked */ }
 const AUTO_REFRESH_MS = 45000;
 const tok = () => get(KEY);
+const chk = (id) => !!document.getElementById(id)?.checked;
+const EYE = '<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.1 10.1 0 0 1 12 19c-6.4 0-10-7-10-7a17.7 17.7 0 0 1 4.1-4.9"/><path d="M9.9 4.2A9.7 9.7 0 0 1 12 4c6.4 0 10 8 10 8a17.9 17.9 0 0 1-2.2 3.2"/><path d="M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M2 2l20 20"/></svg>';
 
 let root = null;
 let S = null;
@@ -23,7 +26,20 @@ async function status() {
   try { const r = await api('/api/admin/status'); S.setup = !!r.canSetup; S.noAdmin = !r.configured && !r.canSetup; } catch (e) { S.err = e.message; }
   draw();
 }
-export function stop() { clearInterval(timer); document.body.classList.remove('super', 'dark'); root = null; S = null; }
+// A short name shuffle when the names are drawn, so drawing feels like a moment. Skipped when the names are hidden or for "reduce motion".
+let shuffleTimer = null;
+function startShuffle() {
+  if (!S || !S.ev || S.ev.blind || S.ev.veiled || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const names = S.ev.members.filter((x) => x.status === 'approved').map((x) => x.name);
+  if (names.length < 2) return;
+  S.shuffleUntil = Date.now() + 1700;
+  clearInterval(shuffleTimer);
+  shuffleTimer = setInterval(() => {
+    if (!S || !root || Date.now() >= S.shuffleUntil) { clearInterval(shuffleTimer); shuffleTimer = null; if (S) { S.shuffleUntil = 0; draw(); } return; }
+    root.querySelectorAll('.shuf').forEach((el) => { el.textContent = names[Math.floor(Math.random() * names.length)]; });
+  }, 85);
+}
+export function stop() { clearInterval(timer); clearInterval(shuffleTimer); document.body.classList.remove('super', 'dark'); root = null; S = null; }
 
 /* ---------- data ---------- */
 async function load(quiet) {
@@ -97,7 +113,7 @@ export async function act(name, el) {
     case 'modal': S.modal = { type: d.type, id: d.id ? Number(d.id) : null, err: '' }; return draw();
     case 'close-modal': case 'escape': if (S.modal) { S.modal = null; draw(); } return;
     case 'create': return run(async () => {
-      const e = await post('/api/admin/events', { name: val('cName'), desc: val('cDesc'), max: val('cMax'), budget: val('cBud'), wishMax: val('cWish'), wishMin: val('cMin') });
+      const e = await post('/api/admin/events', { name: val('cName'), desc: val('cDesc'), max: val('cMax'), budget: val('cBud'), wishMax: val('cWish'), wishMin: val('cMin'), blind: chk('cBlind') });
       location.hash = `#/admin/event/${e.id}`;
     }, { keepModal: true });
     case 'approve': return run(async () => { S.ev = await post(evPath(`/members/${d.id}/approve`)); });
@@ -112,13 +128,16 @@ export async function act(name, el) {
       S.modal = { type: 'settings', edit: !S.ev.drawn && !S.ev.ended, err: '' };
     }, { keepModal: true });
     case 'save-settings': return run(async () => {
-      const r = await api(evPath('/details'), { method: 'PATCH', body: { name: val('sName'), desc: val('sDesc'), max: val('sMax'), budget: val('sBud'), wishMax: val('sWish'), wishMin: val('sMin') }, token: tok() });
+      const r = await api(evPath('/details'), { method: 'PATCH', body: { name: val('sName'), desc: val('sDesc'), max: val('sMax'), budget: val('sBud'), wishMax: val('sWish'), wishMin: val('sMin'), blind: chk('sBlind') }, token: tok() });
       S.ev = r;
       if (S.view === 'list') await load(true); // keep the cards in the list up to date
       S.msg = 'Event setup saved ✓' + (r.sentBack ? ` · ${plural(r.sentBack, 'participant')} need to add more gifts and save again.` : '');
     });
     case 'toggle-lock': return run(async () => { S.ev = await post(evPath('/lock'), { locked: !S.ev.wishLocked }); });
-    case 'draw': return run(async () => { S.ev = await post(evPath('/draw')); });
+    case 'veil': return run(async () => { S.ev = await post(evPath('/veil')); S.msg = 'The names are hidden. Press Show names to see them again.'; });
+    case 'unveil': return run(async () => { S.ev = await post(evPath('/unveil')); S.msg = 'The names are showing.'; });
+    case 'preview': return run(async () => { S.ev = await post(evPath('/preview')); startShuffle(); });
+    case 'confirm-draw': return run(async () => { S.ev = await post(evPath('/confirm')); S.msg = 'Draw confirmed. The envelopes are now with the participants.' + (S.ev.blind ? '' : ' The names are hidden on this screen: press Show names to see them.'); });
     case 'restart': return run(async () => { S.ev = await post(evPath('/restart'), { max: val('rMax') }); S.tab = 'people'; S.msg = 'Event restarted. All ' + S.ev.members.length + ' participants are still in. Start a new draw when you are ready.'; });
     case 'end': return run(async () => { S.ev = await post(evPath('/end')); });
     case 'delete': return run(async () => { await api(evPath(), { method: 'DELETE', token: tok() }); location.hash = '#/admin'; if (S.view === 'list') await load(true); });
@@ -262,21 +281,41 @@ function eventView() {
   const resetList = resets.length ? `<div class="list">${resets.map((m) => `<div><span class="avatar">${esc(ini(m.name))}</span><div class="grow"><b>${esc(m.name)}</b><br><small>Forgot passcode</small></div>
       <button class="green sm" data-act="reset-ok" data-id="${m.id}">Approve reset</button><button class="danger sm" data-act="reset-no" data-id="${m.id}">Decline</button></div>`).join('')}</div><small>After you approve, the participant sets a new 4-digit passcode themselves. You never see it.</small>` : '<p class="muted">No requests. When a participant forgets their passcode, the request appears here.</p>';
 
-  const pairs = e.drawn ? `<div class="card"><div class="row"><h3 class="grow">Who gives to whom</h3><span class="pill">Admin only</span></div>
-    <div class="scroll"><table><tr><th>Giver</th><th>Gives to</th><th>Their wishlist</th><th>Envelope</th></tr>${approved.map((m) => { const t = byId(m.target); return `<tr>
-      <td><span class="num">${pad(m.no)}</span> <b>${esc(m.name)}</b></td>
-      <td>${t ? `<span class="num">${pad(t.no)}</span> <b>${esc(t.name)}</b>` : '—'}</td><td>${t ? `${t.wishCount}/${e.wishMax}` : '—'}</td>
+  const veiled = !!e.veiled, shuffling = !!S.shuffleUntil && S.shuffleUntil > Date.now();
+  const mask = '<span class="mask" title="Hidden">••••••</span>';
+  const veilBtn = (e.drawn || e.preview) && !e.blind
+    ? (veiled ? `<button class="sm grey" data-act="modal" data-type="unveil">${EYE}Show names</button>` : `<button class="sm grey" data-act="modal" data-type="veil">${EYE_OFF}Hide names</button>`)
+    : '';
+  const pairs = e.drawn && !e.blind ? `<div class="card"><div class="row"><h3 class="grow">Who gives to whom</h3>${veilBtn}<span class="pill">${veiled ? 'Hidden' : 'Admin only'}</span></div>
+    <div class="scroll"><table class="pairing"><tr><th class="giver" colspan="2">Giver</th><th class="to">Gives to</th><th>Their wishlist</th><th>Envelope</th></tr>${approved.map((m) => { const t = veiled ? null : byId(m.target); return `<tr>
+      <td class="giver"><span class="num">${pad(m.no)}</span> <b>${esc(m.name)}</b></td><td class="arrow" aria-hidden="true">→</td>
+      <td class="to">${veiled ? mask : t ? `<span class="num">${pad(t.no)}</span> <b>${esc(t.name)}</b>` : '—'}</td><td>${veiled ? mask : t ? `${t.wishCount}/${e.wishMax}` : '—'}</td>
       <td>${m.opened ? '<span class="pill ok">Opened</span>' : '<span class="pill wait">Not yet</span>'}</td></tr>`; }).join('')}</table></div>
-    <small>Do not share this list. Participants never see who is gifting to them.</small></div>` : '';
+    <small>${veiled ? 'The names are hidden by default once the envelopes are sent. Press Show names to see them (it asks you to confirm first).' : 'Do not share this list. Participants never see who is gifting to them.'}</small></div>` : '';
 
+  const draft = !e.drawn && e.preview && !e.blind ? `<div class="card draft"><div class="row"><h3 class="grow">Draft pairing <small>#${e.preview.n}</small></h3>${veilBtn}<span class="pill wait">${veiled ? 'Draft · hidden' : 'Draft · not sent'}</span></div>
+    <div class="scroll"><table class="pairing"><tr><th class="giver" colspan="2">Giver</th><th class="to">Gives to</th></tr>${approved.map((m) => { const t = veiled || !e.preview.pairs ? null : byId(e.preview.pairs[m.id]); return `<tr>
+      <td class="giver"><span class="num">${pad(m.no)}</span> <b>${esc(m.name)}</b></td><td class="arrow" aria-hidden="true">→</td><td class="to">${veiled ? mask : shuffling ? '<span class="shuf">…</span>' : t ? `<span class="num">${pad(t.no)}</span> <b>${esc(t.name)}</b>` : '—'}</td></tr>`; }).join('')}</table></div>
+    <small>${veiled ? 'The names are hidden, but you can still confirm to send the envelopes. To draw again, show the names first.' : 'Only you can see this draft. Participants see nothing until you confirm. Not happy with it? Draw again.'}</small></div>` : '';
+
+  // Blind events (the organiser is also taking part): no names are shown, to anyone, until the end of time.
+  const blindPairs = e.drawn && e.blind ? `<div class="card"><div class="row"><h3 class="grow">Envelopes</h3><span class="pill">Pairings hidden</span></div>
+    <div class="scroll"><table><tr><th>Participant</th><th>Envelope</th></tr>${approved.map((m) => `<tr><td><span class="num">${pad(m.no)}</span> <b>${esc(m.name)}</b></td><td>${m.opened ? '<span class="pill ok">Opened</span>' : '<span class="pill wait">Not yet</span>'}</td></tr>`).join('')}</table></div>
+    <small>You are taking part, so nobody can see who gives to whom here, not even you.</small></div>` : '';
+  const blindDraft = !e.drawn && e.blind && e.preview ? `<div class="card draft"><div class="row"><h3 class="grow">Draft pairing <small>#${e.preview.n}</small></h3><span class="pill wait">Draft · hidden</span></div>
+    <p class="muted" style="margin:6px 0 0">The names are drawn, but nobody can see them, not even you, because you are taking part. Draw again if you want a different draft, or confirm to send the envelopes.</p></div>` : '';
   const drawBox = e.drawn
-    ? `<p class="note g" style="margin-top:10px"><b>Draw done · #${esc(e.sealCode)}</b><br>Only you see who gives to whom.${e.restarts ? ` Restarted ${e.restarts}×.` : ''}</p>
+    ? `<p class="note g" style="margin-top:10px"><b>Draw done · #${esc(e.sealCode)}</b><br>${e.blind ? 'Nobody sees who gives to whom, not even you.' : e.veiled ? 'The names are hidden on this screen.' : 'Only you see who gives to whom.'}${e.restarts ? ` Restarted ${e.restarts}×.` : ''}</p>
        <div class="row" style="margin-top:10px"><small class="grow">Envelopes opened</small><b>${opened}/${approved.length}</b></div>
        <div class="bar" style="margin-top:6px"><i style="width:${approved.length ? Math.round(opened / approved.length * 100) : 0}%"></i></div>
        ${e.ended ? '<p class="note" style="margin-top:12px">Event ended. All participant accounts are closed.</p>' : `<div class="row" style="margin-top:12px"><button class="sm warm" data-act="modal" data-type="restart">↻ Restart…</button><button class="sm danger" data-act="modal" data-type="end">End event…</button></div>
        <small>Restart cancels the draw so you can add people, then draw again. Ending closes every participant account for good.</small>`}`
-    : `<button class="primary block" style="margin-top:10px" ${canDraw ? '' : 'disabled'} data-act="modal" data-type="draw">Confirm &amp; start draw</button>
-       <small>${canDraw ? (allSaved ? 'Everyone has saved a wishlist. ' : `${approved.length - saved} not saved yet. You can still start, they can save after the draw. `) + 'Only you will see who gives to whom.' : 'Needs at least 2 approved participants.'}${pending.length ? ` ${pending.length} waiting for approval will not be in the draw.` : ''}</small>`;
+    : (e.preview
+      ? `<p class="note" style="margin-top:10px"><b>Draft #${e.preview.n} is ready.</b><br>${e.blind ? 'Nobody can see it, not even you.' : e.veiled ? 'The names are hidden.' : 'Nobody can see it yet.'} ${e.veiled ? 'Show them to draw again, or confirm to send the envelopes.' : 'Draw again until you are happy, then confirm to send the envelopes.'}</p>
+         <div class="row" style="margin-top:10px"><button class="sm warm" data-act="preview" ${S.busy || e.veiled ? 'disabled' : ''} ${e.veiled ? 'title="Show the names first to draw again"' : ''}><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>Draw again</button><button class="primary grow" data-act="modal" data-type="confirm-draw">✓ Confirm &amp; send envelopes</button></div>
+         <small>${pending.length ? `${pending.length} waiting for approval are not in this draft. ` : ''}If you approve or remove someone, the draft is cleared and you draw again.</small>`
+      : `<button class="primary block" style="margin-top:10px" ${canDraw ? '' : 'disabled'} data-act="preview"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>Draw names</button>
+         <small>${canDraw ? (e.blind ? 'This makes a hidden draft: nobody can see who gives to whom, not even you. ' : 'This only makes a draft that you alone can see. ') + 'Draw again as often as you like. Nothing is sent to participants until you confirm.' : 'Needs at least 2 approved participants.'}${pending.length ? ` ${pending.length} waiting for approval will not be in the draw.` : ''}</small>`);
 
   return `<div class="row" style="margin-bottom:14px"><button class="sm sky" data-act="back">← All events</button><h1 class="grow" style="margin:0">${esc(e.name)}</h1>
       <button class="sm grey" data-act="modal" data-type="settings" title="${e.drawn || e.ended ? 'View event setup (locked after the draw)' : 'Event setup'}"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7H13"/><path d="M19 7h1.5"/><circle cx="16" cy="7" r="2.6"/><path d="M3.5 17H5"/><path d="M11 17h9.5"/><circle cx="8" cy="17" r="2.6"/></svg>Event setup</button></div>
@@ -288,7 +327,7 @@ function eventView() {
       <div class="card tight"><div class="row" style="margin-bottom:8px"><b class="grow" style="font-size:14px">Invitation link</b><small>${e.max - e.members.length > 0 ? plural(e.max - e.members.length, 'spot') + ' open' : 'Event is full'} · ${e.max} max</small>
 </div>
         <div class="link"><code id="linkText">${esc(inviteUrl(e))}</code><button class="primary sm" data-act="copy">Copy link</button></div></div>
-      ${pairs}
+      ${e.blind ? blindPairs : pairs}${e.blind ? blindDraft : draft}
       <div class="card">
         <div class="tabs" role="tablist">
           <button class="${S.tab === 'people' ? 'on' : ''}" data-act="tab" data-tab="people">Participants<span class="cnt">${approved.length}</span></button>
@@ -326,6 +365,7 @@ function modalView() {
       <div class="grow"><label for="sBud">Gift budget (RM) *</label><input id="sBud" type="number" min="1" step="1" value="${e.budget}" ${dis}></div></div>
     <div class="row" style="align-items:flex-start"><div class="grow"><label for="sWish">Maximum gifts *</label><select id="sWish" ${dis}>${opts(10, e.wishMax)}</select></div>
       <div class="grow"><label for="sMin">Minimum gifts to save *</label><select id="sMin" ${dis}>${opts(e.wishMax, e.wishMin)}</select></div></div>
+    <label class="check-row" for="sBlind"><input type="checkbox" id="sBlind" ${e.blind ? 'checked' : ''} ${dis}><span><b>I am also taking part in this event</b><br><small>Hides who gives to whom from the admin screens, so the organiser cannot see who is gifting to them. Can only be changed before the draw.</small></span></label>
     </form>
     <small>${e.members.length} of ${e.max} spots are used${on ? '. The headcount cannot go below the people already in.' : '.'}</small>
     <div style="border-top:1px solid var(--line);margin-top:16px;padding-top:6px">
@@ -365,13 +405,19 @@ function modalView() {
       <div class="grow"><label for="cBud">Gift budget (RM) *</label><input id="cBud" type="number" min="1" step="1" value="100"></div></div>
     <div class="row" style="align-items:flex-start"><div class="grow"><label for="cWish">Maximum gifts *</label><select id="cWish">${opts(10, 3)}</select></div>
       <div class="grow"><label for="cMin">Minimum gifts to save *</label><select id="cMin">${opts(3, 2)}</select></div></div>
+    <label class="check-row" for="cBlind"><input type="checkbox" id="cBlind"><span><b>I am also taking part in this event</b><br><small>Hides who gives to whom from the admin screens, so you cannot see who is gifting to you. Nobody can see it, not even you.</small></span></label>
     <small>Example: max 3 and min 2 lets a participant save with 2 gifts and still add a 3rd later. You can change both until the draw.</small>
     </form>`, '<button class="primary" data-act="create">Create &amp; get invitation link</button>');
   if (m.type === 'delete') return box(`Delete “${e.name}”?`, `<p>This will remove:</p><ul class="muted"><li>${plural(e.members.length, 'participant account')} and their passcodes</li><li>All wishlists${e.drawn ? ' and the draw results' : ''}</li><li>The invitation link</li></ul>
     <p class="note g">You have 3 days to undo. After that it is deleted permanently.</p>`, '<button class="danger solid" data-act="delete">Delete event</button>');
   if (m.type === 'remove') { const p = e.members.find((x) => x.id === m.id); return box(`Remove ${p ? p.name : 'participant'}?`, `<p class="muted">Their account, passcode and wishlist${p && p.submitted ? ' (already saved)' : ''} are deleted and they can no longer log in. Their spot opens up again.</p>`, '<button class="danger" data-act="remove">Remove participant</button>'); }
-  if (m.type === 'draw') { const a = e.members.filter((x) => x.status === 'approved'); const ns = a.filter((x) => !x.submitted).length;
-    return box('Start the draw?', `<ul class="muted"><li>${a.length} participants get a random recipient. Nobody draws themselves.</li><li>Only you can see who gives to whom. Participants see only their own recipient.</li><li>The participant list locks. Wishlists stay open until you close editing.</li><li>When someone saves after the draw, the person gifting to them gets an update.</li>${ns ? `<li>${ns} have not saved a wishlist yet. They can save after the draw.</li>` : ''}</ul>`, '<button class="primary" data-act="draw">Start draw</button>'); }
+  if (m.type === 'veil') return box('Hide the names?', `<p>The names in the <b>Gives to</b> column will be hidden on this screen, for everyone who looks at it.</p>
+    <ul class="muted"><li>You can still confirm and send the envelopes while they are hidden.</li><li>You can show them again with <b>Show names</b>. It will ask you to confirm first.</li></ul>`, '<button class="primary" data-act="veil">Hide names</button>');
+  if (m.type === 'unveil') return box('Show who gives to whom?', `<p class="note">Anyone looking at this screen will be able to read the full pairing.</p>
+    <ul class="muted"><li><b>If you are also taking part in this event, you will see who is gifting to you.</b></li><li>Only go on if you are sure.</li></ul>`, '<button class="primary" data-act="unveil">Yes, show the names</button>');
+  if (m.type === 'confirm-draw') { const a = e.members.filter((x) => x.status === 'approved'); const ns = a.filter((x) => !x.submitted).length, pe = e.members.filter((x) => x.status === 'pending').length;
+    return box('Send the envelopes?', `<p><b>Last check.</b> You are about to confirm${e.preview ? ' draft #' + e.preview.n : ' the draft'}.</p>
+      <ul class="muted"><li>${a.length} participants each get a recipient. Nobody gets themselves.</li><li><b>Participants can open their envelope straight away</b> and see who they are gifting to.</li>${e.blind ? '' : '<li><b>After sending, the names are hidden on this screen by default.</b> You can show them from the result list; it asks you to confirm first.</li>'}${e.blind ? '<li><b>You will not see who gives to whom.</b> That is the point: you are taking part too.</li>' : ''}<li><b>You cannot draw again after this.</b> To change it you would have to Restart, which cancels this draw for everyone.</li>${ns ? `<li>${ns} have not saved a wishlist yet. They can save after the draw.</li>` : ''}${pe ? `<li>${pe} waiting for approval are not in the draw.</li>` : ''}</ul>`, '<button class="primary" data-act="confirm-draw">Yes, send the envelopes</button>'); }
   if (m.type === 'restart') { const n = e.members.length;
     return box('Restart the event?', `<ul class="muted"><li><b>Nobody is removed.</b> Every participant stays in the event, with their wishlist.</li><li>The draw is cancelled. Everyone's recipient is cleared and every envelope closes.</li><li>The event goes back to collecting. New people can join with the invitation link, and you can approve or remove people again.</li><li>Saved wishlists stay. You can change the gift limits again.</li><li>When you are ready, start a new draw.</li></ul>
       <label for="rMax">Number of participants (now ${n} of ${e.max})</label><input id="rMax" type="number" min="${Math.max(2, n)}" max="200" value="${e.max}"><small>Raise this if you want to add more people.</small>`, '<button class="primary" data-act="restart">Restart</button>'); }

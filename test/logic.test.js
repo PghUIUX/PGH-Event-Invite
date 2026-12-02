@@ -538,3 +538,148 @@ test('login tells the screen whether it is the super admin, so every page can sh
   const sub = await ok(db, 'POST', '/api/admin/login', { body: { email: 'sub@pgh.test', password: 'sub-password' } });
   assert.equal(sub.owner, false);
 });
+
+test('two-step draw: draft as often as you like, nothing reaches participants until you confirm', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 5);
+  const view = () => ok(db, 'GET', `/api/admin/events/${e.id}`, { token });
+  const path = (x) => `/api/admin/events/${e.id}/${x}`;
+  assert.equal((await view()).preview, null);
+  await fail(db, 'POST', path('confirm'), 409, { token }); // nothing to confirm yet
+  // draft 1
+  const d1 = await ok(db, 'POST', path('preview'), { token });
+  assert.equal(d1.drawn, false); assert.equal(d1.preview.n, 1);
+  assert.equal(Object.keys(d1.preview.pairs).length, 5);
+  assert.ok(d1.members.every((m) => m.target == null), 'a draft assigns nobody');
+  // participants see nothing: still waiting, no recipient, cannot open an envelope
+  const me = await ok(db, 'GET', '/api/me', { token: tokens[0] });
+  assert.equal(me.event.drawn, false); assert.equal(me.recipient, null);
+  await fail(db, 'POST', '/api/me/envelope', 409, { token: tokens[0] });
+  // redraw many times: always valid (nobody gets themselves), and never the same as the draft before it
+  let prev = d1.preview.pairs;
+  for (let i = 2; i <= 25; i++) {
+    const d = await ok(db, 'POST', path('preview'), { token });
+    assert.equal(d.preview.n, i);
+    for (const [giver, target] of Object.entries(d.preview.pairs)) assert.notEqual(Number(giver), target);
+    assert.equal(new Set(Object.values(d.preview.pairs)).size, 5, 'everybody is gifted exactly once');
+    assert.notDeepEqual(d.preview.pairs, prev); prev = d.preview.pairs;
+  }
+  // confirm sends exactly the last draft
+  const done = await ok(db, 'POST', path('confirm'), { token });
+  assert.equal(done.drawn, true); assert.equal(done.preview, null); assert.ok(done.sealCode);
+  assert.equal(done.veiled, true); assert.ok(done.members.every((m) => m.target === null), 'hidden by default once sent');
+  const shownBack = await ok(db, 'POST', path('unveil'), { token });
+  for (const m of shownBack.members) assert.equal(m.target, prev[m.id]); // and it is exactly the last draft
+  const after = await ok(db, 'GET', '/api/me', { token: tokens[0] });
+  assert.equal(after.event.drawn, true);
+  await ok(db, 'POST', '/api/me/envelope', { token: tokens[0] });
+  // after confirming: no more drafts and no second confirm
+  await fail(db, 'POST', path('preview'), 409, { token });
+  await fail(db, 'POST', path('confirm'), 409, { token });
+  // restart takes it back to before the draw, with no draft left over
+  const re = await ok(db, 'POST', path('restart'), { token });
+  assert.equal(re.drawn, false); assert.equal(re.preview, null);
+  assert.equal((await ok(db, 'POST', path('preview'), { token })).preview.n, 1);
+});
+
+test('a draft is thrown away when the people in the event change, and cannot be confirmed', async () => {
+  const { db } = setup();
+  const { token, e } = await fullEvent(db, 4);
+  const path = (x) => `/api/admin/events/${e.id}/${x}`;
+  const first = await ok(db, 'POST', path('preview'), { token });
+  assert.ok(first.preview);
+  // someone new joins and is approved: the draft no longer covers everyone
+  const t5 = await join(db, e.code, 'Late Lee');
+  const lateId = (await ok(db, 'GET', `/api/admin/events/${e.id}`, { token })).members.find((m) => m.name === 'Late Lee').id;
+  await ok(db, 'POST', `/api/admin/events/${e.id}/members/${lateId}/approve`, { token });
+  assert.equal((await ok(db, 'GET', `/api/admin/events/${e.id}`, { token })).preview, null);
+  await fail(db, 'POST', path('confirm'), 409, { token });
+  const fresh = await ok(db, 'POST', path('preview'), { token });
+  assert.equal(fresh.preview.n, 1); assert.equal(Object.keys(fresh.preview.pairs).length, 5);
+  assert.equal((await ok(db, 'POST', path('confirm'), { token })).drawn, true);
+  // at least two people are needed, and the one-step draw still works for older callers
+  const solo = await adminAndEvent(db, { name: 'Solo' });
+  await fail(db, 'POST', `/api/admin/events/${solo.e.id}/preview`, 409, { token: solo.token });
+});
+
+test('blind event (organiser also takes part): nobody can see who gives to whom, but the draw still works for everyone', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 5);
+  const path = (x) => `/api/admin/events/${e.id}${x ? '/' + x : ''}`;
+  const details = { name: 'Blind party', desc: '', max: 8, budget: 100, wishMax: 3, wishMin: 2 };
+  assert.equal((await ok(db, 'GET', path(''), { token })).blind, false);
+  assert.equal((await ok(db, 'PATCH', path('details'), { token, body: { ...details, blind: true } })).blind, true);
+  // drafts: the admin gets no pairing at all
+  const d = await ok(db, 'POST', path('preview'), { token });
+  assert.equal(d.preview.n, 1); assert.equal(d.preview.pairs, null);
+  assert.ok(!JSON.stringify(d).match(/"target":\s*\d/), 'no target ids anywhere in the admin view');
+  await ok(db, 'POST', path('preview'), { token }); // can still draw again, blind
+  // turning blind off (or on) throws the draft away, so it can never be used to peek
+  const off = await ok(db, 'PATCH', path('details'), { token, body: { ...details, blind: false } });
+  assert.equal(off.preview, null);
+  await ok(db, 'PATCH', path('details'), { token, body: { ...details, blind: true } });
+  await ok(db, 'POST', path('preview'), { token });
+  const done = await ok(db, 'POST', path('confirm'), { token });
+  assert.equal(done.drawn, true); assert.ok(done.members.every((m) => m.target === null), 'confirmed pairing is hidden too');
+  assert.ok(!JSON.stringify(await ok(db, 'GET', path(''), { token })).match(/"target":\s*\d/));
+  // yet every participant gets a real, different recipient and everybody is gifted exactly once
+  const got = [];
+  for (const [i, t] of tokens.entries()) {
+    const r = await ok(db, 'POST', '/api/me/envelope', { token: t });
+    assert.ok(r.recipient && r.recipient.name); got.push(r.recipient.name);
+    assert.notEqual(r.recipient.name, 'P' + (i + 1), 'nobody gets themselves');
+  }
+  assert.equal(new Set(got).size, 5);
+  assert.equal((await ok(db, 'GET', path(''), { token })).members.filter((m) => m.opened).length, 5, 'opened status is still visible');
+  // locked after the draw like the rest of the setup
+  await fail(db, 'PATCH', path('details'), 409, { token, body: { ...details, blind: false } });
+  // a normal event is unchanged: the admin still sees the pairing
+  const plain = await fullEvent(db, 3);
+  const pd = await ok(db, 'POST', `/api/admin/events/${plain.e.id}/preview`, { token: plain.token });
+  assert.equal(Object.keys(pd.preview.pairs).length, 3);
+  // and creating an event blind from the start works
+  const created = await ok(db, 'POST', '/api/admin/events', { token, body: { name: 'Born blind', max: 4, budget: 50, wishMax: 2, wishMin: 1, blind: true } });
+  assert.equal(created.blind, true);
+});
+
+test('hide and show the names (no code): the draft can be hidden, and a confirmed draw is hidden by default', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 5);
+  const path = (x) => `/api/admin/events/${e.id}${x ? '/' + x : ''}`;
+  const draft = await ok(db, 'POST', path('preview'), { token });
+  assert.ok(draft.preview.pairs); assert.equal(draft.veiled, false);
+  // hide the draft: no code needed, and the server stops sending the names
+  const hidden = await ok(db, 'POST', path('veil'), { token });
+  assert.equal(hidden.veiled, true); assert.equal(hidden.preview.pairs, null);
+  assert.ok(!JSON.stringify(hidden).match(/"target":\s*\d/));
+  assert.equal((await ok(db, 'GET', path(''), { token })).preview.pairs, null);
+  // no new draft while hidden
+  await fail(db, 'POST', path('preview'), 409, { token });
+  // it can still be confirmed while hidden
+  assert.equal((await ok(db, 'POST', path('confirm'), { token })).drawn, true);
+  // show again, then hide again: plain toggles
+  const shown = await ok(db, 'POST', path('unveil'), { token });
+  assert.equal(shown.veiled, false); assert.ok(shown.members.every((m) => typeof m.target === 'number'));
+  assert.equal((await ok(db, 'POST', path('veil'), { token })).veiled, true);
+  // participants still get real, different recipients whatever the screen shows
+  const got = [];
+  for (const t of tokens) got.push((await ok(db, 'POST', '/api/me/envelope', { token: t })).recipient.name);
+  assert.equal(new Set(got).size, 5);
+  // a fresh event: confirming sends the envelopes and hides the names by default, even from a visible draft
+  const f = await fullEvent(db, 4);
+  const fp = (x) => `/api/admin/events/${f.e.id}/${x}`;
+  assert.equal((await ok(db, 'POST', fp('preview'), { token: f.token })).veiled, false);
+  const sent = await ok(db, 'POST', fp('confirm'), { token: f.token });
+  assert.equal(sent.drawn, true); assert.equal(sent.veiled, true); assert.ok(sent.members.every((m) => m.target === null));
+  // restart wipes the pairing and the hiding together
+  const re = await ok(db, 'POST', fp('restart'), { token: f.token });
+  assert.equal(re.veiled, false); assert.equal(re.drawn, false);
+  assert.equal((await ok(db, 'POST', fp('preview'), { token: f.token })).preview.n, 1);
+  // a blind event has nothing to hide or show
+  const bl = await ok(db, 'POST', '/api/admin/events', { token, body: { name: 'Blind', max: 4, budget: 50, wishMax: 2, wishMin: 1, blind: true } });
+  await fail(db, 'POST', `/api/admin/events/${bl.id}/veil`, 409, { token });
+  await fail(db, 'POST', `/api/admin/events/${bl.id}/unveil`, 409, { token });
+  // the old one-step draw still works and is not hidden (the screen no longer uses it)
+  const old = await fullEvent(db, 3);
+  assert.ok((await ok(db, 'POST', `/api/admin/events/${old.e.id}/draw`, { token: old.token })).members.every((m) => typeof m.target === 'number'));
+});

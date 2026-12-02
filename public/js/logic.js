@@ -101,14 +101,22 @@ function recipientOf(e, m) {
   const t = e.members.find((x) => x.id === m.target);
   return t ? { name: t.name, wish: t.wish } : null;
 }
-const adminMember = (m) => ({
+// `blind` events (the organiser is taking part): nobody sees who gives to whom on the admin screens, not even the admin.
+const adminMember = (m, blind) => ({
   id: m.id, name: m.name, no: m.no, status: m.status, wishCount: m.wish.length, submitted: m.submitted,
-  reset: m.reset, target: m.target, opened: !!m.opened,
+  reset: m.reset, target: blind ? null : m.target, opened: !!m.opened,
 });
+function approvedIds(e) { return approvedOf(e).map((m) => m.id).sort((x, y) => x - y); }
+function previewOf(e) { // the draft pairing, only while the approved people are still exactly the ones it was drawn for
+  const ids = approvedIds(e);
+  return e.preview && e.preview.ids.length === ids.length && e.preview.ids.every((v, i) => v === ids[i]) ? e.preview : null;
+}
 const adminEvent = (e) => ({
   id: e.id, name: e.name, desc: e.desc, max: e.max, budget: e.budget, wishMax: e.wishMax, wishMin: minReq(e),
   code: e.code, drawn: !!e.drawn, ended: !!e.ended, wishLocked: !!e.wishLocked, sealCode: e.sealCode || null,
-  restarts: e.restarts || 0, members: e.members.map(adminMember),
+  restarts: e.restarts || 0, blind: !!e.blind, veiled: !!e.veil,
+  members: e.members.map((m) => adminMember(m, e.blind || e.veil)),
+  preview: (() => { const pv = previewOf(e); return pv ? { n: pv.n, at: pv.at, pairs: e.blind || e.veil ? null : pv.pairs } : null; })(),
 });
 const summary = (e) => {
   const a = approvedOf(e);
@@ -305,7 +313,7 @@ route('POST', '/api/admin/events', (c) => {
   const wishMin = whole(b.wishMin, 1, wishMax, 'Minimum gifts to save');
   let code;
   do { code = `${slug(name)}-${rnd(2)}`; } while (c.db.events.some((e) => e.code === code));
-  const e = { id: c.db.nextEvent++, name, desc, max, budget, wishMax, wishMin, code, drawn: false, ended: false, wishLocked: false, seq: 0, createdAt: c.now, members: [], ownerId: s.adminId ?? null };
+  const e = { id: c.db.nextEvent++, name, desc, max, budget, wishMax, wishMin, code, drawn: false, ended: false, wishLocked: false, seq: 0, createdAt: c.now, members: [], ownerId: s.adminId ?? null, blind: c.body.blind === true };
   c.db.events.unshift(e);
   return adminEvent(e);
 });
@@ -357,7 +365,10 @@ route('PATCH', '/api/admin/events/:id/details', (c) => {
   }
   const most = Math.max(0, ...approvedOf(e).filter((m) => m.submitted).map((m) => m.wish.length));
   if (wishMax < most) bad(`Someone has already saved ${most} gifts. Choose ${most} or more for the maximum.`);
-  Object.assign(e, { name, desc, max, budget, wishMax, wishMin });
+  // Blind (organiser is also a participant). Any change throws away the draft, so switching it off can never be used to peek.
+  const blind = b.blind === undefined ? !!e.blind : b.blind === true;
+  if (blind !== !!e.blind) e.preview = null;
+  Object.assign(e, { name, desc, max, budget, wishMax, wishMin, blind });
   let back = 0;
   for (const m of approvedOf(e)) if (m.submitted && m.wish.length < wishMin) { m.submitted = false; back++; }
   return { ...adminEvent(e), sentBack: back };
@@ -413,12 +424,51 @@ route('POST', '/api/admin/events/:id/draw', (c) => {
   if (a.length < 2) bad('You need at least 2 approved participants.', 409);
   const r = derange(a.map((m) => m.id));
   a.forEach((m, i) => { m.target = r[i]; m.opened = false; });
-  e.drawn = true;
+  e.drawn = true; e.preview = null;
   e.sealCode = rnd(2).toUpperCase();
   return adminEvent(e);
 });
 // Restart: undo the draw so the event is back to collecting. Everyone's recipient is cleared, saved wishlists stay,
 // and new people can join or be approved again. The admin may raise the participant limit to make room.
+// Step 1: draw a DRAFT pairing. Only the admin sees it and nothing is sent to participants. Draw again as often as you like;
+// each new draft avoids repeating the previous one when it can.
+route('POST', '/api/admin/events/:id/preview', (c) => {
+  const e = liveEv(c);
+  if (e.drawn || e.ended) bad('The draw is already confirmed. Restart the event to draw again.', 409);
+  if (e.veil) bad('The names are hidden. Show them before drawing again.', 409);
+  const ids = approvedIds(e);
+  if (ids.length < 2) bad('You need at least 2 approved participants.', 409);
+  const prev = previewOf(e);
+  const r = derange(ids, prev ? prev.pairs : {});
+  e.preview = { ids, pairs: Object.fromEntries(ids.map((id, i) => [id, r[i]])), at: c.now, n: (prev ? prev.n : 0) + 1 };
+  return adminEvent(e);
+});
+// Step 2: confirm the draft. Only now do the envelopes go to participants.
+route('POST', '/api/admin/events/:id/confirm', (c) => {
+  const e = liveEv(c);
+  if (e.drawn || e.ended) bad('The draw is already confirmed.', 409);
+  const pv = previewOf(e);
+  if (!pv) bad('There is no draft pairing for the people who are in now. Draw the names again first.', 409);
+  for (const m of approvedOf(e)) { m.target = pv.pairs[m.id]; m.opened = false; }
+  e.drawn = true; e.preview = null;
+  e.veil = true; // after sending, the names are hidden on screen by default (show them from the result list)
+  e.sealCode = rnd(2).toUpperCase();
+  return adminEvent(e);
+});
+// Hide the names on the admin screens (the server stops sending them), or show them again. The draft can be hidden by
+// the person drawing; once the draw is confirmed the names are hidden by default. No code: the screen asks "are you sure?".
+route('POST', '/api/admin/events/:id/veil', (c) => {
+  const e = liveEv(c);
+  if (e.blind) bad('The pairings are already hidden from everyone in this event.', 409);
+  e.veil = true;
+  return adminEvent(e);
+});
+route('POST', '/api/admin/events/:id/unveil', (c) => {
+  const e = liveEv(c);
+  if (e.blind) bad('The pairings are hidden from everyone in this event.', 409);
+  e.veil = null;
+  return adminEvent(e);
+});
 route('POST', '/api/admin/events/:id/restart', (c) => {
   const e = liveEv(c);
   if (!e.drawn || e.ended) bad('There is no draw to restart.', 409);
@@ -431,7 +481,7 @@ route('POST', '/api/admin/events/:id/restart', (c) => {
     m.target = null; m.opened = false;
     if (m.status === 'approved') { m.notices = []; note(m, 'The admin restarted the event. A new draw will be done later.', c.now); }
   }
-  e.drawn = false; e.sealCode = null;
+  e.drawn = false; e.sealCode = null; e.preview = null; e.veil = null;
   e.restarts = (e.restarts || 0) + 1;
   return adminEvent(e);
 });
