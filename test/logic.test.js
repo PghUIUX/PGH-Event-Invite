@@ -683,3 +683,32 @@ test('hide and show the names (no code): the draft can be hidden, and a confirme
   const old = await fullEvent(db, 3);
   assert.ok((await ok(db, 'POST', `/api/admin/events/${old.e.id}/draw`, { token: old.token })).members.every((m) => typeof m.target === 'number'));
 });
+
+test('a hidden draft that gets thrown away does not leave the event stuck', async () => {
+  const { db } = setup();
+  const { token, e } = await fullEvent(db, 4);
+  const path = (x) => `/api/admin/events/${e.id}${x ? '/' + x : ''}`;
+  // nothing to hide before a draft exists
+  await fail(db, 'POST', path('veil'), 409, { token });
+  await ok(db, 'POST', path('preview'), { token });
+  assert.equal((await ok(db, 'POST', path('veil'), { token })).veiled, true);
+  // someone new is approved: the hidden draft is cleared
+  await join(db, e.code, 'Late Lee');
+  const lateId = (await ok(db, 'GET', path(''), { token })).members.find((m) => m.name === 'Late Lee').id;
+  await ok(db, 'POST', `${path('members')}/${lateId}/approve`, { token });
+  const now = await ok(db, 'GET', path(''), { token });
+  assert.equal(now.preview, null);
+  assert.equal(now.veiled, false, 'nothing is left to hide, so it is not shown as hidden');
+  // and a new draw works and starts visible (this used to be refused with "The names are hidden")
+  const fresh = await ok(db, 'POST', path('preview'), { token });
+  assert.equal(fresh.veiled, false); assert.equal(fresh.preview.n, 1); assert.equal(Object.keys(fresh.preview.pairs).length, 5);
+  // the real stuck state (setting left on, no draft) is also healed by simply drawing
+  const g = await fullEvent(db, 3);
+  const gp = (x) => `/api/admin/events/${g.e.id}/${x}`;
+  db.events.find((x) => x.id === g.e.id).veil = true; // as it was saved before this fix
+  assert.equal((await ok(db, 'GET', `/api/admin/events/${g.e.id}`, { token: g.token })).veiled, false);
+  assert.equal((await ok(db, 'POST', gp('preview'), { token: g.token })).veiled, false);
+  // a still-valid hidden draft keeps refusing a new draw, as designed
+  await ok(db, 'POST', gp('veil'), { token: g.token });
+  await fail(db, 'POST', gp('preview'), 409, { token: g.token });
+});

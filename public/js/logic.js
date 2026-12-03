@@ -111,12 +111,15 @@ function previewOf(e) { // the draft pairing, only while the approved people are
   const ids = approvedIds(e);
   return e.preview && e.preview.ids.length === ids.length && e.preview.ids.every((v, i) => v === ids[i]) ? e.preview : null;
 }
+// The names are only "hidden" while there is a pairing to hide (a valid draft, or a confirmed draw). If the draft is thrown away
+// (for example someone was approved or removed), there is nothing left to hide, so the setting no longer applies.
+function veiledNow(e) { return !!e.veil && (!!e.drawn || !!previewOf(e)); }
 const adminEvent = (e) => ({
   id: e.id, name: e.name, desc: e.desc, max: e.max, budget: e.budget, wishMax: e.wishMax, wishMin: minReq(e),
   code: e.code, drawn: !!e.drawn, ended: !!e.ended, wishLocked: !!e.wishLocked, sealCode: e.sealCode || null,
-  restarts: e.restarts || 0, blind: !!e.blind, veiled: !!e.veil,
-  members: e.members.map((m) => adminMember(m, e.blind || e.veil)),
-  preview: (() => { const pv = previewOf(e); return pv ? { n: pv.n, at: pv.at, pairs: e.blind || e.veil ? null : pv.pairs } : null; })(),
+  restarts: e.restarts || 0, blind: !!e.blind, veiled: veiledNow(e),
+  members: e.members.map((m) => adminMember(m, e.blind || veiledNow(e))),
+  preview: (() => { const pv = previewOf(e); return pv ? { n: pv.n, at: pv.at, pairs: e.blind || veiledNow(e) ? null : pv.pairs } : null; })(),
 });
 const summary = (e) => {
   const a = approvedOf(e);
@@ -435,6 +438,7 @@ route('POST', '/api/admin/events/:id/draw', (c) => {
 route('POST', '/api/admin/events/:id/preview', (c) => {
   const e = liveEv(c);
   if (e.drawn || e.ended) bad('The draw is already confirmed. Restart the event to draw again.', 409);
+  if (e.veil && !previewOf(e)) e.veil = null; // the hidden draft is gone, so nothing is left to hide: a new draft starts visible
   if (e.veil) bad('The names are hidden. Show them before drawing again.', 409);
   const ids = approvedIds(e);
   if (ids.length < 2) bad('You need at least 2 approved participants.', 409);
@@ -460,6 +464,7 @@ route('POST', '/api/admin/events/:id/confirm', (c) => {
 route('POST', '/api/admin/events/:id/veil', (c) => {
   const e = liveEv(c);
   if (e.blind) bad('The pairings are already hidden from everyone in this event.', 409);
+  if (!e.drawn && !previewOf(e)) bad('There are no names to hide yet. Draw the names first.', 409);
   e.veil = true;
   return adminEvent(e);
 });
