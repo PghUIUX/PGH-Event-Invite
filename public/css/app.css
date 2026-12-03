@@ -398,3 +398,26 @@ button.pw-eye .ico{margin:0}
 button.pw-eye:hover:not(:disabled){transform:none;box-shadow:none;background:var(--tint);color:var(--strong)}
 body.super.dark button.pw-eye{background:none;border:0;color:#9AA1C4}
 body.super.dark button.pw-eye:hover:not(:disabled){background:#2D3466;color:#fff}
+/* draft versions: tap one to pick it */
+.drafttabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 6px}
+button.dt{padding:5px 13px;font-size:13px;border-radius:999px}
+button.dt.on{background:var(--gold);border-color:transparent;color:var(--deep);font-weight:700}
+button.dt.on:hover:not(:disabled){background:#C79A22}
+body.super.dark button.dt.on{background:var(--gold);border-color:transparent;color:#0E1020}
+/* a draft tab with a small x to close it */
+.dt-wrap{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px;background:#fff;overflow:hidden}
+.dt-wrap.on{background:var(--gold);border-color:transparent}
+.dt-wrap button{border:0;background:none;box-shadow:none;border-radius:0}
+.dt-wrap button.dt{padding:5px 4px 5px 13px;font-size:13px}
+.dt-wrap.on button.dt{color:var(--deep);font-weight:700}
+.dt-wrap button.dt-x{padding:5px 10px 5px 4px;font-size:16px;line-height:1;color:var(--muted)}
+.dt-wrap.on button.dt-x{color:rgba(14,16,32,.65)}
+.dt-wrap button:hover:not(:disabled){transform:none;box-shadow:none;background:rgba(20,23,43,.07)}
+.dt-wrap button.dt-x:hover:not(:disabled){background:rgba(229,72,77,.18);color:#B42318}
+body.super.dark .dt-wrap{background:#232850;border-color:#363D70}
+body.super.dark .dt-wrap.on{background:var(--gold);border-color:transparent}
+body.super.dark .dt-wrap button{background:none;border:0;color:var(--strong)}
+body.super.dark .dt-wrap.on button.dt{color:#0E1020}
+body.super.dark .dt-wrap.on button.dt-x{color:rgba(14,16,32,.7)}
+body.super.dark .dt-wrap button:hover:not(:disabled){background:rgba(255,255,255,.1)}
+body.super.dark .dt-wrap.on button:hover:not(:disabled){background:rgba(0,0,0,.12)}

@@ -32,6 +32,10 @@ GitHub Pages is not used any more. If you turned it on earlier, switch it off un
 
 Tick **I am also taking part in this event** when you create the event (or later in **Event setup**, before the draw). Then nobody sees who gives to whom on the admin screens, not even the admin: the draft and the result show only who has opened their envelope. The organiser joins like everyone else through the invitation link and gets their own envelope. This hides the pairing on screen only: the data itself, and the **Export data** backup file, still contain it, so do not open the backup file.
 
+### Drafts: draw again and pick the one you like
+
+Every time you press **Draw names** or **Draw again**, the draft is kept and numbered: **Draft #1**, **#2**, **#3** and so on (the last 20 are kept). Tap a draft to look at it; the draft with the tick is the one that is sent when you confirm, and the newest is picked by default. Your pick is remembered. Each draft has a small **×** to close a draft you do not want (it asks you to confirm first); the others keep their numbers and a closed number is never reused. If you close the picked draft, the newest one left is picked. Closing the last draft is the same as cancelling the draw. After you send, the Draw box says which draft was used. Cancelling the draw, or approving or removing someone, throws all the drafts away. When the names are hidden you cannot compare drafts.
+
 ### Hiding the names
 
 Drawing names shows a short shuffle and then the draft. **Hide names** (with a warning pop-up) takes the names off the screen: the server stops sending them, so the person drawing, such as an MC, can check the pairing, hide it, and hand the screen to an organiser who is also taking part. **Once you confirm and send the envelopes, the names are hidden by default.** **Show names** asks you to confirm first, because it shows the full pairing to anyone looking at the screen. There is no code: it relies on people being honest. For something stronger, use the tick box above. Both hide the pairing on screen only; the stored data and the **Export data** backup still contain it.

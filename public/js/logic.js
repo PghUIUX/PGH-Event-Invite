@@ -111,6 +111,10 @@ function previewOf(e) { // the draft pairing, only while the approved people are
   const ids = approvedIds(e);
   return e.preview && e.preview.ids.length === ids.length && e.preview.ids.every((v, i) => v === ids[i]) ? e.preview : null;
 }
+// Every draft that is drawn is kept (the last 20), numbered #1, #2, #3... The admin picks which one to send; a new draft is picked by default.
+const MAX_DRAFTS = 20;
+function versionsOf(pv) { return pv.versions || [{ n: pv.n, pairs: pv.pairs, at: pv.at }]; } // a draft saved before versions existed is just one
+function pickedOf(pv) { const v = versionsOf(pv); return v.find((x) => x.n === (pv.picked ?? pv.n)) || v[v.length - 1]; }
 // The names are only "hidden" while there is a pairing to hide (a valid draft, or a confirmed draw). If the draft is thrown away
 // (for example someone was approved or removed), there is nothing left to hide, so the setting no longer applies.
 function veiledNow(e) { return !!e.veil && (!!e.drawn || !!previewOf(e)); }
@@ -121,7 +125,13 @@ const adminEvent = (e, c) => ({
   code: e.code, drawn: !!e.drawn, ended: !!e.ended, wishLocked: !!e.wishLocked, sealCode: e.sealCode || null,
   restarts: e.restarts || 0, blind: !!e.blind, veiled: veiledNow(e),
   members: e.members.map((m) => adminMember(m, e.blind || veiledNow(e))),
-  preview: (() => { const pv = previewOf(e); return pv ? { n: pv.n, at: pv.at, pairs: e.blind || veiledNow(e) ? null : pv.pairs } : null; })(),
+  drawnFrom: e.drawnFrom || null,
+  preview: (() => {
+    const pv = previewOf(e);
+    if (!pv) return null;
+    const hide = e.blind || veiledNow(e), pk = pickedOf(pv);
+    return { n: pv.n, at: pv.at, picked: pk.n, pairs: hide ? null : pk.pairs, versions: versionsOf(pv).map((v) => ({ n: v.n, at: v.at, pairs: hide ? null : v.pairs })) };
+  })(),
   // 'owner' may share and delete the event; 'collab' (an admin added by the owner) can manage everything else.
   role: (() => { const s = c && c.token ? c.db.sessions[c.token] : null; return s ? (canOwn(s, e) ? 'owner' : 'collab') : null; })(),
   me: (() => { const s = c && c.token ? c.db.sessions[c.token] : null; return s && s.adminId != null ? s.adminId : null; })(),
@@ -458,8 +468,11 @@ route('POST', '/api/admin/events/:id/preview', (c) => {
   const ids = approvedIds(e);
   if (ids.length < 2) bad('You need at least 2 approved participants.', 409);
   const prev = previewOf(e);
-  const r = derange(ids, prev ? prev.pairs : {});
-  e.preview = { ids, pairs: Object.fromEntries(ids.map((id, i) => [id, r[i]])), at: c.now, n: (prev ? prev.n : 0) + 1 };
+  const last = prev ? versionsOf(prev).slice(-1)[0] : null;
+  const r = derange(ids, last ? last.pairs : {});
+  const n = (prev ? prev.n : 0) + 1;
+  const versions = [...(prev ? versionsOf(prev) : []), { n, pairs: Object.fromEntries(ids.map((id, i) => [id, r[i]])), at: c.now }].slice(-MAX_DRAFTS);
+  e.preview = { ids, n, at: c.now, picked: n, versions }; // the newest draft is picked until the admin picks another
   return adminEvent(e, c);
 });
 // ---------- sharing an event with other admins, by invitation ----------
@@ -575,14 +588,42 @@ route('POST', '/api/admin/events/:id/cancel-draw', (c) => {
   e.preview = null; e.veil = null;
   return adminEvent(e, c);
 });
+// Choose which of the drafts will be sent when you confirm.
+route('POST', '/api/admin/events/:id/pick-draft', (c) => {
+  const e = liveEv(c);
+  if (e.drawn || e.ended) bad('The draw is already confirmed.', 409);
+  const pv = previewOf(e);
+  if (!pv) bad('There are no drafts. Draw the names first.', 409);
+  const n = Number(c.body.n);
+  if (!versionsOf(pv).some((v) => v.n === n)) bad('That draft does not exist any more.', 409);
+  e.preview = { ...pv, versions: versionsOf(pv), picked: n };
+  return adminEvent(e, c);
+});
+// Close a draft you do not want. The numbers of the others stay as they are (and are never reused). If the picked draft is
+// closed, the newest one left is picked. Closing the last one is the same as cancelling the draw.
+route('POST', '/api/admin/events/:id/discard-draft', (c) => {
+  const e = liveEv(c);
+  if (e.drawn || e.ended) bad('The draw is already confirmed.', 409);
+  const pv = previewOf(e);
+  if (!pv) bad('There are no drafts.', 409);
+  const n = Number(c.body.n);
+  const versions = versionsOf(pv);
+  if (!versions.some((v) => v.n === n)) bad('That draft does not exist any more.', 409);
+  const rest = versions.filter((v) => v.n !== n);
+  if (!rest.length) { e.preview = null; e.veil = null; return adminEvent(e, c); }
+  const was = pv.picked ?? pv.n;
+  e.preview = { ...pv, versions: rest, picked: was === n ? rest[rest.length - 1].n : was };
+  return adminEvent(e, c);
+});
 // Step 2: confirm the draft. Only now do the envelopes go to participants.
 route('POST', '/api/admin/events/:id/confirm', (c) => {
   const e = liveEv(c);
   if (e.drawn || e.ended) bad('The draw is already confirmed.', 409);
   const pv = previewOf(e);
   if (!pv) bad('There is no draft pairing for the people who are in now. Draw the names again first.', 409);
-  for (const m of approvedOf(e)) { m.target = pv.pairs[m.id]; m.opened = false; }
-  e.drawn = true; e.preview = null;
+  const pk = pickedOf(pv); // the draft the admin picked is the one that is sent
+  for (const m of approvedOf(e)) { m.target = pk.pairs[m.id]; m.opened = false; }
+  e.drawn = true; e.preview = null; e.drawnFrom = pk.n;
   e.veil = true; // after sending, the names are hidden on screen by default (show them from the result list)
   e.sealCode = rnd(2).toUpperCase();
   return adminEvent(e, c);
@@ -614,7 +655,7 @@ route('POST', '/api/admin/events/:id/restart', (c) => {
     m.target = null; m.opened = false;
     if (m.status === 'approved') { m.notices = []; note(m, 'The admin restarted the event. A new draw will be done later.', c.now); }
   }
-  e.drawn = false; e.sealCode = null; e.preview = null; e.veil = null;
+  e.drawn = false; e.sealCode = null; e.preview = null; e.veil = null; e.drawnFrom = null;
   e.restarts = (e.restarts || 0) + 1;
   return adminEvent(e, c);
 });

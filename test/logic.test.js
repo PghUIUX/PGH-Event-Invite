@@ -934,3 +934,109 @@ test('only the super admin can export the result of a draw', async () => {
   assert.equal((await ok(db, 'GET', p('results'), { token: boss })).rows.length, 3);
   await fail(db, 'GET', p('results'), 401, {});
 });
+
+test('every draft is kept and the admin picks which one is sent', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 5);
+  const path = (x) => `/api/admin/events/${e.id}${x ? '/' + x : ''}`;
+  await fail(db, 'POST', path('pick-draft'), 409, { token, body: { n: 1 } }); // nothing to pick yet
+  const d1 = await ok(db, 'POST', path('preview'), { token });
+  const d2 = await ok(db, 'POST', path('preview'), { token });
+  const d3 = await ok(db, 'POST', path('preview'), { token });
+  assert.deepEqual(d3.preview.versions.map((v) => v.n), [1, 2, 3]);
+  assert.equal(d3.preview.picked, 3, 'the newest draft is picked by default');
+  assert.deepEqual(d3.preview.pairs, d3.preview.versions[2].pairs);
+  assert.deepEqual(d3.preview.versions[0].pairs, d1.preview.pairs); assert.deepEqual(d3.preview.versions[1].pairs, d2.preview.pairs);
+  assert.notDeepEqual(d1.preview.pairs, d2.preview.pairs);
+  // pick an earlier one: it becomes the one shown and the one that is sent
+  await fail(db, 'POST', path('pick-draft'), 409, { token, body: { n: 99 } });
+  await fail(db, 'POST', path('pick-draft'), 409, { token, body: { n: 0 } });
+  const picked = await ok(db, 'POST', path('pick-draft'), { token, body: { n: 1 } });
+  assert.equal(picked.preview.picked, 1); assert.deepEqual(picked.preview.pairs, d1.preview.pairs);
+  assert.equal((await ok(db, 'GET', path(''), { token })).preview.picked, 1, 'the choice is remembered');
+  assert.equal(picked.preview.versions.length, 3, 'nothing is thrown away by picking');
+  // drawing again afterwards makes a new draft and picks it
+  const d4 = await ok(db, 'POST', path('preview'), { token });
+  assert.equal(d4.preview.n, 4); assert.equal(d4.preview.picked, 4);
+  await ok(db, 'POST', path('pick-draft'), { token, body: { n: 2 } });
+  // hidden drafts show no names at all, but can still be picked
+  const hidden = await ok(db, 'POST', path('veil'), { token });
+  assert.equal(hidden.preview.pairs, null); assert.ok(hidden.preview.versions.every((v) => v.pairs === null));
+  assert.ok(!JSON.stringify(hidden).match(/"pairs":\{/), 'no pairing anywhere while hidden');
+  assert.equal((await ok(db, 'POST', path('pick-draft'), { token, body: { n: 1 } })).preview.picked, 1);
+  assert.equal((await ok(db, 'POST', path('pick-draft'), { token, body: { n: 2 } })).preview.picked, 2);
+  // confirming sends exactly the picked draft (#2)
+  const done = await ok(db, 'POST', path('confirm'), { token });
+  assert.equal(done.drawn, true); assert.equal(done.drawnFrom, 2); assert.equal(done.preview, null);
+  const shown = await ok(db, 'POST', path('unveil'), { token });
+  for (const m of shown.members) assert.equal(m.target, d2.preview.pairs[m.id], 'draft #2 was sent');
+  const got = [];
+  for (const t of tokens) got.push((await ok(db, 'POST', '/api/me/envelope', { token: t })).recipient.name);
+  assert.equal(new Set(got).size, 5);
+  await fail(db, 'POST', path('pick-draft'), 409, { token, body: { n: 1 } }); // too late
+  assert.equal((await ok(db, 'POST', path('restart'), { token })).drawnFrom, null);
+});
+
+test('drafts: only the last 20 are kept, cancel clears them, a draft saved the old way still works, blind events show none', async () => {
+  const { db } = setup();
+  const { token, e } = await fullEvent(db, 4);
+  const path = (x) => `/api/admin/events/${e.id}${x ? '/' + x : ''}`;
+  let last;
+  for (let i = 0; i < 25; i++) last = await ok(db, 'POST', path('preview'), { token });
+  assert.equal(last.preview.versions.length, 20);
+  assert.equal(last.preview.versions[0].n, 6); assert.equal(last.preview.versions[19].n, 25); assert.equal(last.preview.picked, 25);
+  const cancelled = await ok(db, 'POST', path('cancel-draw'), { token });
+  assert.equal(cancelled.preview, null);
+  assert.equal((await ok(db, 'POST', path('preview'), { token })).preview.n, 1, 'numbering starts again');
+  // a draft stored before versions existed (one pairing, no list) is read as a single version and can be confirmed
+  const doc = db.events.find((x) => x.id === e.id);
+  const ids = doc.preview.ids, single = doc.preview.versions[0].pairs;
+  doc.preview = { ids, pairs: single, at: 1, n: 7 };
+  const legacy = await ok(db, 'GET', path(''), { token });
+  assert.deepEqual(legacy.preview.versions.map((v) => v.n), [7]); assert.equal(legacy.preview.picked, 7);
+  const sent = await ok(db, 'POST', path('confirm'), { token });
+  assert.equal(sent.drawn, true); assert.equal(sent.drawnFrom, 7);
+  // blind: drafts exist but no names are ever shown
+  const b = await fullEvent(db, 3);
+  await ok(db, 'PATCH', `/api/admin/events/${b.e.id}/details`, { token: b.token, body: { name: 'B', desc: '', max: 8, budget: 100, wishMax: 3, wishMin: 2, blind: true } });
+  await ok(db, 'POST', `/api/admin/events/${b.e.id}/preview`, { token: b.token });
+  const bd = await ok(db, 'POST', `/api/admin/events/${b.e.id}/preview`, { token: b.token });
+  assert.equal(bd.preview.versions.length, 2); assert.ok(bd.preview.versions.every((v) => v.pairs === null)); assert.equal(bd.preview.pairs, null);
+});
+
+test('close a draft you do not want: the others keep their numbers, and the picked one is never lost by accident', async () => {
+  const { db } = setup();
+  const { token, e } = await fullEvent(db, 5);
+  const path = (x) => `/api/admin/events/${e.id}${x ? '/' + x : ''}`;
+  await fail(db, 'POST', path('discard-draft'), 409, { token, body: { n: 1 } }); // no drafts yet
+  const d = [];
+  for (let i = 0; i < 4; i++) d.push(await ok(db, 'POST', path('preview'), { token }));
+  const pairsOf = (r, n) => r.preview.versions.find((v) => v.n === n).pairs;
+  await ok(db, 'POST', path('pick-draft'), { token, body: { n: 2 } });
+  // close #3 (not the picked one): #2 stays picked, numbers do not move
+  const a = await ok(db, 'POST', path('discard-draft'), { token, body: { n: 3 } });
+  assert.deepEqual(a.preview.versions.map((v) => v.n), [1, 2, 4]); assert.equal(a.preview.picked, 2);
+  assert.deepEqual(pairsOf(a, 4), d[3].preview.pairs, 'the other drafts are untouched');
+  await fail(db, 'POST', path('discard-draft'), 409, { token, body: { n: 3 } }); // already gone
+  // close the picked one (#2): the newest left (#4) is picked instead
+  const b = await ok(db, 'POST', path('discard-draft'), { token, body: { n: 2 } });
+  assert.deepEqual(b.preview.versions.map((v) => v.n), [1, 4]); assert.equal(b.preview.picked, 4);
+  assert.deepEqual(b.preview.pairs, d[3].preview.pairs);
+  // a new draft gets a fresh number: numbers are never reused
+  const c5 = await ok(db, 'POST', path('preview'), { token });
+  assert.equal(c5.preview.picked, 5); assert.deepEqual(c5.preview.versions.map((v) => v.n), [1, 4, 5]);
+  // what is sent is the picked one that is left
+  await ok(db, 'POST', path('pick-draft'), { token, body: { n: 1 } });
+  await ok(db, 'POST', path('discard-draft'), { token, body: { n: 5 } });
+  const sent = await ok(db, 'POST', path('confirm'), { token });
+  assert.equal(sent.drawnFrom, 1);
+  await fail(db, 'POST', path('discard-draft'), 409, { token, body: { n: 1 } }); // too late
+  // closing the last draft is the same as cancelling the draw
+  await ok(db, 'POST', path('restart'), { token });
+  await ok(db, 'POST', path('preview'), { token });
+  await ok(db, 'POST', path('veil'), { token });
+  const gone = await ok(db, 'POST', path('discard-draft'), { token, body: { n: 1 } });
+  assert.equal(gone.preview, null); assert.equal(gone.veiled, false); assert.equal(gone.drawn, false);
+  assert.equal((await ok(db, 'POST', path('preview'), { token })).preview.n, 1, 'numbering starts again from an empty list');
+  await fail(db, 'POST', path('discard-draft'), 401, { body: { n: 1 } });
+});
