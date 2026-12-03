@@ -27,6 +27,7 @@ function printSheet(r) {
   setTimeout(done, 120000); // never leave the sheet behind
   window.print();
 }
+const pwEye = (id) => `<button type="button" class="pw-eye" data-act="toggle-pw" data-for="${id}" aria-label="Show password" title="Show password">${EYE}</button>`;
 const DOWNLOAD ='<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>';
 const EYE = '<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF = '<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.1 10.1 0 0 1 12 19c-6.4 0-10-7-10-7a17.7 17.7 0 0 1 4.1-4.9"/><path d="M9.9 4.2A9.7 9.7 0 0 1 12 4c6.4 0 10 8 10 8a17.9 17.9 0 0 1-2.2 3.2"/><path d="M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M2 2l20 20"/></svg>';
@@ -189,6 +190,14 @@ export async function act(name, el) {
         if (S.route[0] !== 'event') { const r = await api('/api/admin/events', { token: tok() }); S.events = r.events; S.trash = r.trash; }
         if (stay) S.modal = { type: 'notes', fresh, err: '' };
       }, { keepModal: stay }); }
+    case 'toggle-pw': { // show or hide what is typed, without redrawing the page (so nothing typed is lost)
+      const i = document.getElementById(d.for); if (!i) return;
+      const show = i.type === 'password';
+      i.type = show ? 'text' : 'password';
+      el.innerHTML = show ? EYE_OFF : EYE;
+      el.title = show ? 'Hide password' : 'Show password'; el.setAttribute('aria-label', el.title);
+      i.focus(); return;
+    }
     case 'add-collab': return run(async () => { S.ev = await post(evPath('/collaborators'), { email: val('colEmail') }); S.msg = 'Invitation sent. They will see it in their notifications, and can accept or reject it.'; });
     case 'del-collab': return run(async () => {
       const r = await api(evPath(`/collaborators/${d.id}`), { method: 'DELETE', token: tok() });
@@ -306,7 +315,7 @@ function teamView() {
       <p class="muted">Choose their email and password, then tell them. They log in on the normal admin login page and can create and run their own events and projects. They cannot see other people's events or manage admins. You see everything.</p>
       <form data-act="add-admin" autocomplete="off"><div class="row" style="align-items:flex-end">
         <div class="grow"><label for="aEmail">Email (their login ID)</label><input id="aEmail" type="email" placeholder="name@company.com" required></div>
-        <div class="grow"><label for="aPass">Password (8 or more characters)</label><input id="aPass" type="text" minlength="8" autocomplete="off" required></div>
+        <div class="grow"><label for="aPass">Password (8 or more characters)</label><div class="pw"><input id="aPass" type="password" minlength="8" autocomplete="new-password" required>${pwEye('aPass')}</div></div>
         <button class="primary" type="submit" style="margin-bottom:3px" ${S.busy ? 'disabled' : ''}>Create</button></div></form>
       <div style="min-height:20px;margin-top:6px;color:var(--green);font-size:13px">${esc(S.note || '')}</div></div>
     <div class="card"><h3 style="margin-top:0">Sub admin list</h3>
@@ -465,7 +474,7 @@ function modalView() {
   if (m.type === 'del-admin') { const a = ((S.team && S.team.admins) || []).find((x) => x.id === m.id);
     return box(`Remove ${a ? a.email : 'sub admin'}?`, `<p class="muted">They are logged out right away and can no longer log in. Their events and projects are not deleted: they move to you.</p>`, '<button class="danger solid" data-act="del-admin" data-id="' + m.id + '">Remove sub admin</button>'); }
   if (m.type === 'reset-admin') { const a = ((S.team && S.team.admins) || []).find((x) => x.id === m.id);
-    return box(`New password for ${a ? a.email : 'sub admin'}`, `<form data-act="reset-admin"><label for="rPass">New password (8 or more characters)</label><input id="rPass" type="text" minlength="8" autocomplete="off" required></form><p class="muted"><small>They are logged out and must use the new password.</small></p>`, '<button class="primary" data-act="reset-admin">Save password</button>'); }
+    return box(`New password for ${a ? a.email : 'sub admin'}`, `<form data-act="reset-admin"><label for="rPass">New password (8 or more characters)</label><div class="pw"><input id="rPass" type="password" minlength="8" autocomplete="new-password" required>${pwEye('rPass')}</div></form><p class="muted"><small>They are logged out and must use the new password.</small></p>`, '<button class="primary" data-act="reset-admin">Save password</button>'); }
   if (m.type === 'create') return box('Create an event', `
     <form data-act="create" id="createForm">
     <p class="muted">Set the size and budget first. You get an invitation link as soon as it is created.</p>

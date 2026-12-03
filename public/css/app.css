@@ -390,3 +390,11 @@ button.bell{position:relative}
 .note-row.fresh{background:#FFF7DD}
 .note-row b{color:var(--strong)}
 body.super.dark .note-row.fresh{background:#3A3116}
+/* password box with a show / hide eye */
+.pw{position:relative}
+.pw input{padding-right:46px}
+button.pw-eye{position:absolute;right:6px;top:50%;margin-top:-16px;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);display:grid;place-items:center;box-shadow:none}
+button.pw-eye .ico{margin:0}
+button.pw-eye:hover:not(:disabled){transform:none;box-shadow:none;background:var(--tint);color:var(--strong)}
+body.super.dark button.pw-eye{background:none;border:0;color:#9AA1C4}
+body.super.dark button.pw-eye:hover:not(:disabled){background:#2D3466;color:#fff}
