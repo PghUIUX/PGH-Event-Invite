@@ -712,3 +712,69 @@ test('a hidden draft that gets thrown away does not leave the event stuck', asyn
   await ok(db, 'POST', gp('veil'), { token: g.token });
   await fail(db, 'POST', gp('preview'), 409, { token: g.token });
 });
+
+test('cancel the draw: throws the draft away before anything is sent, and only before', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 4);
+  const path = (x) => `/api/admin/events/${e.id}${x ? '/' + x : ''}`;
+  // nothing to cancel is fine (nothing happens)
+  const nothing = await ok(db, 'POST', path('cancel-draw'), { token });
+  assert.equal(nothing.preview, null); assert.equal(nothing.drawn, false);
+  // a visible draft is cancelled
+  await ok(db, 'POST', path('preview'), { token });
+  const c1 = await ok(db, 'POST', path('cancel-draw'), { token });
+  assert.equal(c1.preview, null); assert.equal(c1.drawn, false); assert.equal(c1.veiled, false);
+  await fail(db, 'POST', path('confirm'), 409, { token }); // nothing left to confirm
+  // so is a hidden one, and a new draw starts visible afterwards
+  await ok(db, 'POST', path('preview'), { token });
+  await ok(db, 'POST', path('veil'), { token });
+  const c2 = await ok(db, 'POST', path('cancel-draw'), { token });
+  assert.equal(c2.veiled, false); assert.equal(c2.preview, null);
+  const again = await ok(db, 'POST', path('preview'), { token });
+  assert.equal(again.preview.n, 1); assert.equal(again.veiled, false); assert.ok(again.preview.pairs);
+  // participants never noticed anything
+  const me = await ok(db, 'GET', '/api/me', { token: tokens[0] });
+  assert.equal(me.event.drawn, false); assert.equal(me.recipient, null);
+  // once the envelopes are sent it is too late: Restart is the way
+  await ok(db, 'POST', path('confirm'), { token });
+  await fail(db, 'POST', path('cancel-draw'), 409, { token });
+  assert.equal((await ok(db, 'POST', path('restart'), { token })).drawn, false);
+  await fail(db, 'POST', path('cancel-draw'), 401, { body: {} });
+});
+
+test('export the result of the draw: only after it is sent, and only while the names are showing', async () => {
+  const { db } = setup();
+  const { token, e, tokens } = await fullEvent(db, 4);
+  const path = (x) => `/api/admin/events/${e.id}${x ? '/' + x : ''}`;
+  await fail(db, 'GET', path('results'), 409, { token }); // nothing drawn yet
+  await ok(db, 'POST', path('preview'), { token });
+  await fail(db, 'GET', path('results'), 409, { token }); // a draft is not a result
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tokens[1], body: { wish: [{ desc: 'Blue mug', url: 'https://shop.test/mug' }, { desc: 'Surprise me' }] } });
+  await ok(db, 'POST', path('confirm'), { token });
+  // hidden by default once sent: the file would give the names away, so it is refused
+  const refused = await fail(db, 'GET', path('results'), 409, { token });
+  assert.match(refused.error, /hidden/i);
+  // showing the names allows it
+  const shown = await ok(db, 'POST', path('unveil'), { token });
+  const res = await ok(db, 'GET', path('results'), { token });
+  assert.equal(res.name, e.name); assert.equal(res.rows.length, 4);
+  for (const row of res.rows) {
+    const giver = shown.members.find((m) => m.no === row.no);
+    const to = shown.members.find((m) => m.id === giver.target);
+    assert.equal(row.giver, giver.name); assert.equal(row.to, to.name); assert.equal(row.toNo, to.no);
+    assert.notEqual(row.giver, row.to);
+  }
+  assert.deepEqual(res.rows.map((r) => r.no), [1, 2, 3, 4], 'in giver order');
+  const forBen = res.rows.find((r) => r.to === 'P2'); // P2 saved a wishlist with a link and one without
+  assert.deepEqual(forBen.wishlist, ['Blue mug - https://shop.test/mug', 'Surprise me']);
+  // hiding again closes it again
+  await ok(db, 'POST', path('veil'), { token });
+  await fail(db, 'GET', path('results'), 409, { token });
+  // a blind event never exports a pairing
+  const bl = await fullEvent(db, 3);
+  await ok(db, 'PATCH', `/api/admin/events/${bl.e.id}/details`, { token: bl.token, body: { name: 'B', desc: '', max: 8, budget: 100, wishMax: 3, wishMin: 2, blind: true } });
+  await ok(db, 'POST', `/api/admin/events/${bl.e.id}/preview`, { token: bl.token });
+  await ok(db, 'POST', `/api/admin/events/${bl.e.id}/confirm`, { token: bl.token });
+  await fail(db, 'GET', `/api/admin/events/${bl.e.id}/results`, 409, { token: bl.token });
+  await fail(db, 'GET', path('results'), 401, {});
+});

@@ -36,6 +36,10 @@ Tick **I am also taking part in this event** when you create the event (or later
 
 Drawing names shows a short shuffle and then the draft. **Hide names** (with a warning pop-up) takes the names off the screen: the server stops sending them, so the person drawing, such as an MC, can check the pairing, hide it, and hand the screen to an organiser who is also taking part. **Once you confirm and send the envelopes, the names are hidden by default.** **Show names** asks you to confirm first, because it shows the full pairing to anyone looking at the screen. There is no code: it relies on people being honest. For something stronger, use the tick box above. Both hide the pairing on screen only; the stored data and the **Export data** backup still contain it.
 
+### Export the result
+
+After the draw is confirmed and the names are showing, the **Who gives to whom** list has an **Export** button. It asks you to confirm, then opens a print window: choose **Save as PDF** as the printer. You get a clean one-page list with each giver, who they give to, the recipient's wishlist and whether each envelope is opened (works in any language). It is refused while the names are hidden and in an event where the organiser takes part (blind), so a file can never be used to get around hiding the names. Keep the file private.
+
 ## Two links
 
 - **Admin page:** `https://YOUR-SITE/admin/`. Keep this one to yourself. It is a separate page, so participants never receive the admin screens.

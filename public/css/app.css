@@ -351,3 +351,34 @@ body.super.dark table.pairing td.arrow{background:#232850;color:#EBC86B}
 body.super.dark table.pairing td.to{background:#17352B;color:#9DE8C9}
 body.super.dark table.pairing td.to b{color:#9DE8C9}
 body.super.dark table.pairing td.to .num{color:#6FB89A}
+
+/* printable "who gives to whom" sheet (Save as PDF) */
+#printSheet{display:none}
+@media print{
+  @page{size:A4;margin:14mm}
+  body.printing{background:#fff!important;color:#111!important;padding:0!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body.printing > *:not(#printSheet){display:none!important}
+  body.printing::before,body.printing::after{display:none!important}
+  body.printing #printSheet{display:block;font-family:var(--font);color:#111}
+  #printSheet h1{font-size:22px;margin:0 0 2px;color:#111}
+  #printSheet .ps-sub{font-size:13px;color:#444;margin:0 0 8px}
+  #printSheet .ps-warn{font-size:11.5px;color:#8a1c1c;border:1px solid #e6b8b8;background:#fff3f3;padding:6px 9px;border-radius:6px;margin:0 0 12px}
+  #printSheet table{width:100%;border-collapse:collapse;font-size:12.5px}
+  #printSheet th{text-align:left;padding:7px 8px;border:1px solid #d8c88a;color:#222;font-size:11.5px;letter-spacing:.6px;text-transform:uppercase;background:#f3f3f3}
+  #printSheet th.g{background:#f8e7b0}
+  #printSheet th.t{background:#cdefdd}
+  #printSheet td{padding:7px 8px;border:1px solid #ddd;vertical-align:top;color:#111}
+  #printSheet td.no{color:#666;width:34px}
+  #printSheet td.ar{width:22px;text-align:center;color:#b58a1c;font-weight:800;padding:7px 0}
+  #printSheet td.to{background:#f2fbf6;font-weight:700;color:#0a5f42}
+  #printSheet td.gv{font-weight:700}
+  #printSheet td.wl{font-size:11.5px;color:#333;word-break:break-word}
+  #printSheet td.wl span{display:block}
+  #printSheet tr{break-inside:avoid}
+  #printSheet .ps-foot{margin-top:12px;font-size:10.5px;color:#777}
+}
+@media print{
+  body.printing #printSheet{--strong:#111;--ink:#222;--muted:#555;--line:#ddd}
+  #printSheet b{color:#111}
+  #printSheet .ps-warn b{color:#8a1c1c}
+}

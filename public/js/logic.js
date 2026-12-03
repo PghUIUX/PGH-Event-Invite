@@ -447,6 +447,32 @@ route('POST', '/api/admin/events/:id/preview', (c) => {
   e.preview = { ids, pairs: Object.fromEntries(ids.map((id, i) => [id, r[i]])), at: c.now, n: (prev ? prev.n : 0) + 1 };
   return adminEvent(e);
 });
+// The result of a confirmed draw as plain rows, for a download. A file would get around "hide names", so this is refused
+// while the names are hidden (and always in a blind event); the admin has to show the names first.
+route('GET', '/api/admin/events/:id/results', (c) => {
+  const e = liveEv(c);
+  if (!e.drawn) bad('The draw has not been confirmed yet.', 409);
+  if (e.blind) bad('The pairings are hidden from everyone in this event, so there is nothing to export.', 409);
+  if (e.veil) bad('The names are hidden. Show them first to export.', 409);
+  const by = (id) => e.members.find((m) => m.id === id);
+  const rows = approvedOf(e).sort((a, b) => a.no - b.no).map((m) => {
+    const t = by(m.target);
+    return {
+      no: m.no, giver: m.name, toNo: t ? t.no : null, to: t ? t.name : '',
+      wishlist: t ? t.wish.map((g) => (g.desc || g.name || '') + (g.url ? ' - ' + g.url : '')) : [],
+      opened: !!m.opened,
+    };
+  });
+  return { name: e.name, sealCode: e.sealCode || null, rows };
+});
+// Cancel the draw before anything is sent: the draft is thrown away (nobody ever saw it) and the event goes back to collecting.
+// After the envelopes are sent, the way to cancel is Restart.
+route('POST', '/api/admin/events/:id/cancel-draw', (c) => {
+  const e = liveEv(c);
+  if (e.drawn || e.ended) bad('The envelopes are already sent. Use Restart to cancel the draw.', 409);
+  e.preview = null; e.veil = null;
+  return adminEvent(e);
+});
 // Step 2: confirm the draft. Only now do the envelopes go to participants.
 route('POST', '/api/admin/events/:id/confirm', (c) => {
   const e = liveEv(c);

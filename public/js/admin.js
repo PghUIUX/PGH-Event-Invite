@@ -8,6 +8,26 @@ try { dark = localStorage.getItem('gx-dark') === '1'; } catch { /* storage block
 const AUTO_REFRESH_MS = 45000;
 const tok = () => get(KEY);
 const chk = (id) => !!document.getElementById(id)?.checked;
+// A clean one-page sheet for "Save as PDF". The browser's own print window makes the PDF, so any language prints correctly.
+function printSheet(r) {
+  document.getElementById('printSheet')?.remove();
+  const day = new Date().toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' });
+  const rows = r.rows.map((x) => `<tr><td class="no">${pad(x.no)}</td><td class="gv">${esc(x.giver)}</td><td class="ar">→</td><td class="to">${esc(x.to)}</td>
+    <td class="wl">${x.wishlist.length ? x.wishlist.map((g) => `<span>${esc(g)}</span>`).join('') : '<span>No wishlist yet</span>'}</td><td>${x.opened ? 'Opened' : 'Not yet'}</td></tr>`).join('');
+  const el = document.createElement('div');
+  el.id = 'printSheet';
+  el.innerHTML = `<h1>Who gives to whom</h1><p class="ps-sub">${esc(r.name)} · ${esc(day)}</p>
+    <p class="ps-warn"><b>Confidential.</b> This list shows who is gifting to whom. Do not share it with the participants.</p>
+    <table><tr><th>No.</th><th class="g">Giver</th><th class="g"></th><th class="t">Gives to</th><th>Their wishlist</th><th>Envelope</th></tr>${rows}</table>
+    <p class="ps-foot">PGH Gift Exchange${r.sealCode ? ' · draw #' + esc(r.sealCode) : ''}</p>`;
+  document.body.appendChild(el);
+  document.body.classList.add('printing');
+  const done = () => { document.body.classList.remove('printing'); el.remove(); removeEventListener('afterprint', done); };
+  addEventListener('afterprint', done);
+  setTimeout(done, 120000); // never leave the sheet behind
+  window.print();
+}
+const DOWNLOAD ='<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>';
 const EYE = '<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF = '<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.1 10.1 0 0 1 12 19c-6.4 0-10-7-10-7a17.7 17.7 0 0 1 4.1-4.9"/><path d="M9.9 4.2A9.7 9.7 0 0 1 12 4c6.4 0 10 8 10 8a17.9 17.9 0 0 1-2.2 3.2"/><path d="M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M2 2l20 20"/></svg>';
 
@@ -94,6 +114,13 @@ export async function act(name, el) {
     case 'reset-admin': return run(async () => { S.team = await api(`/api/admin/admins/${S.modal.id}`, { method: 'PATCH', body: { password: val('rPass') }, token: tok() }); S.note = 'Password changed ✓'; });
     case 'del-admin': return run(async () => { S.team = await api(`/api/admin/admins/${d.id}`, { method: 'DELETE', token: tok() }); S.note = 'Sub admin removed'; });
     case 'ask-del-admin': S.modal = { type: 'del-admin', id: Number(d.id), err: '' }; return draw();
+    case 'export-pdf': return run(async () => {
+      const r = await api(evPath('/results'), { token: tok() });
+      S.msg = 'In the print window, choose "Save as PDF" as the printer. The file shows who gives to whom, so keep it private.';
+      draw(); // show the message and close the pop up before the print window opens
+      await new Promise((ok) => setTimeout(ok, 60));
+      printSheet(r);
+    });
     case 'export': return run(async () => {
       const data = await api('/api/admin/export', { token: tok() });
       const a = document.createElement('a');
@@ -136,6 +163,7 @@ export async function act(name, el) {
     case 'toggle-lock': return run(async () => { S.ev = await post(evPath('/lock'), { locked: !S.ev.wishLocked }); });
     case 'veil': return run(async () => { S.ev = await post(evPath('/veil')); S.msg = 'The names are hidden. Press Show names to see them again.'; });
     case 'unveil': return run(async () => { S.ev = await post(evPath('/unveil')); S.msg = 'The names are showing.'; });
+    case 'cancel-draw': return run(async () => { S.ev = await post(evPath('/cancel-draw')); S.msg = 'Draw cancelled. Nothing was sent to participants.'; });
     case 'preview': return run(async () => { S.ev = await post(evPath('/preview')); startShuffle(); });
     case 'confirm-draw': return run(async () => { S.ev = await post(evPath('/confirm')); S.msg = 'Draw confirmed. The envelopes are now with the participants.' + (S.ev.blind ? '' : ' The names are hidden on this screen: press Show names to see them.'); });
     case 'restart': return run(async () => { S.ev = await post(evPath('/restart'), { max: val('rMax') }); S.tab = 'people'; S.msg = 'Event restarted. All ' + S.ev.members.length + ' participants are still in. Start a new draw when you are ready.'; });
@@ -286,7 +314,7 @@ function eventView() {
   const veilBtn = (e.drawn || e.preview) && !e.blind
     ? (veiled ? `<button class="sm grey" data-act="modal" data-type="unveil">${EYE}Show names</button>` : `<button class="sm grey" data-act="modal" data-type="veil">${EYE_OFF}Hide names</button>`)
     : '';
-  const pairs = e.drawn && !e.blind ? `<div class="card"><div class="row"><h3 class="grow">Who gives to whom</h3>${veilBtn}<span class="pill">${veiled ? 'Hidden' : 'Admin only'}</span></div>
+  const pairs = e.drawn && !e.blind ? `<div class="card"><div class="row"><h3 class="grow">Who gives to whom</h3>${veilBtn}<button class="sm warm" data-act="modal" data-type="export-draw" ${veiled ? 'disabled title="Show the names first to export"' : 'title="Download this list as a file"'}>${DOWNLOAD}Export</button><span class="pill">${veiled ? 'Hidden' : 'Admin only'}</span></div>
     <div class="scroll"><table class="pairing"><tr><th class="giver" colspan="2">Giver</th><th class="to">Gives to</th><th>Their wishlist</th><th>Envelope</th></tr>${approved.map((m) => { const t = veiled ? null : byId(m.target); return `<tr>
       <td class="giver"><span class="num">${pad(m.no)}</span> <b>${esc(m.name)}</b></td><td class="arrow" aria-hidden="true">→</td>
       <td class="to">${veiled ? mask : t ? `<span class="num">${pad(t.no)}</span> <b>${esc(t.name)}</b>` : '—'}</td><td>${veiled ? mask : t ? `${t.wishCount}/${e.wishMax}` : '—'}</td>
@@ -313,6 +341,7 @@ function eventView() {
     : (e.preview
       ? `<p class="note" style="margin-top:10px"><b>Draft #${e.preview.n} is ready.</b><br>${e.blind ? 'Nobody can see it, not even you.' : e.veiled ? 'The names are hidden.' : 'Nobody can see it yet.'} ${e.veiled ? 'Show them to draw again, or confirm to send the envelopes.' : 'Draw again until you are happy, then confirm to send the envelopes.'}</p>
          <div class="row" style="margin-top:10px"><button class="sm warm" data-act="preview" ${S.busy || e.veiled ? 'disabled' : ''} ${e.veiled ? 'title="Show the names first to draw again"' : ''}><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>Draw again</button><button class="primary grow" data-act="modal" data-type="confirm-draw">✓ Confirm &amp; send envelopes</button></div>
+         <p style="margin:10px 0 0"><button class="sm danger" data-act="modal" data-type="cancel-draw">Cancel draw…</button></p>
          <small>${pending.length ? `${pending.length} waiting for approval are not in this draft. ` : ''}If you approve or remove someone, the draft is cleared and you draw again.</small>`
       : `<button class="primary block" style="margin-top:10px" ${canDraw ? '' : 'disabled'} data-act="preview"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>Draw names</button>
          <small>${canDraw ? (e.blind ? 'This makes a hidden draft: nobody can see who gives to whom, not even you. ' : 'This only makes a draft that you alone can see. ') + 'Draw again as often as you like. Nothing is sent to participants until you confirm.' : 'Needs at least 2 approved participants.'}${pending.length ? ` ${pending.length} waiting for approval will not be in the draw.` : ''}</small>`);
@@ -415,6 +444,11 @@ function modalView() {
     <ul class="muted"><li>You can still confirm and send the envelopes while they are hidden.</li><li>You can show them again with <b>Show names</b>. It will ask you to confirm first.</li></ul>`, '<button class="primary" data-act="veil">Hide names</button>');
   if (m.type === 'unveil') return box('Show who gives to whom?', `<p class="note">Anyone looking at this screen will be able to read the full pairing.</p>
     <ul class="muted"><li><b>If you are also taking part in this event, you will see who is gifting to you.</b></li><li>Only go on if you are sure.</li></ul>`, '<button class="primary" data-act="unveil">Yes, show the names</button>');
+  if (m.type === 'export-draw') return box('Save who gives to whom as a PDF?', `<p>A clean one-page list with every giver, who they give to, the recipient's wishlist, and whether each envelope is opened.</p>
+    <ul class="muted"><li>A print window opens. Choose <b>Save as PDF</b> as the printer, then save.</li></ul>
+    <p class="note"><b>The file shows the full pairing.</b> Keep it private. If you are also taking part, you will see who is gifting to you.</p>`, '<button class="primary" data-act="export-pdf">Save as PDF</button>');
+  if (m.type === 'cancel-draw') return box('Cancel the draw?', `<p>The draft pairing will be thrown away.</p>
+    <ul class="muted"><li><b>Nothing has been sent.</b> Participants never saw it.</li><li>The event goes back to collecting. You can press <b>Draw names</b> again whenever you are ready.</li></ul>`, '<button class="danger solid" data-act="cancel-draw">Yes, cancel the draw</button>');
   if (m.type === 'confirm-draw') { const a = e.members.filter((x) => x.status === 'approved'); const ns = a.filter((x) => !x.submitted).length, pe = e.members.filter((x) => x.status === 'pending').length;
     return box('Send the envelopes?', `<p><b>Last check.</b> You are about to confirm${e.preview ? ' draft #' + e.preview.n : ' the draft'}.</p>
       <ul class="muted"><li>${a.length} participants each get a recipient. Nobody gets themselves.</li><li><b>Participants can open their envelope straight away</b> and see who they are gifting to.</li>${e.blind ? '' : '<li><b>After sending, the names are hidden on this screen by default.</b> You can show them from the result list; it asks you to confirm first.</li>'}${e.blind ? '<li><b>You will not see who gives to whom.</b> That is the point: you are taking part too.</li>' : ''}<li><b>You cannot draw again after this.</b> To change it you would have to Restart, which cancels this draw for everyone.</li>${ns ? `<li>${ns} have not saved a wishlist yet. They can save after the draw.</li>` : ''}${pe ? `<li>${pe} waiting for approval are not in the draw.</li>` : ''}</ul>`, '<button class="primary" data-act="confirm-draw">Yes, send the envelopes</button>'); }

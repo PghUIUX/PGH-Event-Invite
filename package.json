@@ -6,7 +6,7 @@
   "description": "Gift exchange (secret santa) for teams and projects. One Cloudflare Worker serves the website and stores all data as JSON.",
   "scripts": {
     "start": "node tools/dev-server.js",
-    "test": "node --test test/",
+    "test": "node --test",
     "deploy": "npx wrangler deploy"
   },
   "engines": { "node": ">=20" }
