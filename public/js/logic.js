@@ -551,6 +551,7 @@ route('POST', '/api/admin/notifications/read', (c) => {
 // The result of a confirmed draw as plain rows, for a download. A file would get around "hide names", so this is refused
 // while the names are hidden (and always in a blind event); the admin has to show the names first.
 route('GET', '/api/admin/events/:id/results', (c) => {
+  if (!admin(c).owner) bad('Only the super admin can export the result.', 403);
   const e = liveEv(c);
   if (!e.drawn) bad('The draw has not been confirmed yet.', 409);
   if (e.blind) bad('The pairings are hidden from everyone in this event, so there is nothing to export.', 409);

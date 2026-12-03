@@ -910,3 +910,27 @@ test('the same admin can be logged in on several devices at once', async () => {
   await fail(db, 'GET', '/api/admin/events', 401, { token: s2 });
   await ok(db, 'GET', '/api/admin/events', { token: phone }); // the super admin's devices are not affected
 });
+
+test('only the super admin can export the result of a draw', async () => {
+  const { db } = setup();
+  const boss = (await ok(db, 'POST', '/api/admin/login', { body: { email: 'boss@pgh.test', password: 'correct horse' } })).token;
+  const mk = async (email) => {
+    await ok(db, 'POST', '/api/admin/admins', { token: boss, body: { email, password: 'sub-password' } });
+    return (await ok(db, 'POST', '/api/admin/login', { body: { email, password: 'sub-password' } })).token;
+  };
+  const A = await mk('a@pgh.test'), B = await mk('b@pgh.test');
+  const ev = await ok(db, 'POST', '/api/admin/events', { token: A, body: { name: 'A event', max: 6, budget: 50, wishMax: 2, wishMin: 1 } });
+  const p = (x) => `/api/admin/events/${ev.id}${x ? '/' + x : ''}`;
+  for (const n of ['P1', 'P2', 'P3']) await join(db, ev.code, n);
+  for (const m of (await ok(db, 'GET', p(''), { token: A })).members) await ok(db, 'POST', p(`members/${m.id}/approve`), { token: A });
+  await ok(db, 'POST', p('preview'), { token: A }); await ok(db, 'POST', p('confirm'), { token: A }); await ok(db, 'POST', p('unveil'), { token: A });
+  // the owner of the event, who is not the super admin, cannot export
+  await fail(db, 'GET', p('results'), 403, { token: A });
+  // nor can an admin who was invited to help (after accepting)
+  await ok(db, 'POST', p('collaborators'), { token: A, body: { email: 'b@pgh.test' } });
+  await ok(db, 'POST', `/api/admin/invites/${ev.id}/accept`, { token: B });
+  await fail(db, 'GET', p('results'), 403, { token: B });
+  // the super admin can
+  assert.equal((await ok(db, 'GET', p('results'), { token: boss })).rows.length, 3);
+  await fail(db, 'GET', p('results'), 401, {});
+});

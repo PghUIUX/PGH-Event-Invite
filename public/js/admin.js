@@ -8,8 +8,6 @@ try { dark = localStorage.getItem('gx-dark') === '1'; } catch { /* storage block
 const AUTO_REFRESH_MS = 45000;
 const tok = () => get(KEY);
 const chk = (id) => !!document.getElementById(id)?.checked;
-// The "Export" (PDF) button on the result list is switched off for now. Set this to true to show it again; nothing else changes.
-const SHOW_EXPORT = false;
 // A clean one-page sheet for "Save as PDF". The browser's own print window makes the PDF, so any language prints correctly.
 function printSheet(r) {
   document.getElementById('printSheet')?.remove();
@@ -357,7 +355,7 @@ function eventView() {
   const veilBtn = (e.drawn || e.preview) && !e.blind
     ? (veiled ? `<button class="sm grey" data-act="modal" data-type="unveil">${EYE}Show names</button>` : `<button class="sm grey" data-act="modal" data-type="veil">${EYE_OFF}Hide names</button>`)
     : '';
-  const pairs = e.drawn && !e.blind ? `<div class="card"><div class="row"><h3 class="grow">Who gives to whom</h3>${veilBtn}${SHOW_EXPORT ? `<button class="sm warm" data-act="modal" data-type="export-draw" ${veiled ? 'disabled title="Show the names first to export"' : 'title="Download this list as a file"'}>${DOWNLOAD}Export</button>` : ''}<span class="pill">${veiled ? 'Hidden' : 'Admin only'}</span></div>
+  const pairs = e.drawn && !e.blind ? `<div class="card"><div class="row"><h3 class="grow">Who gives to whom</h3>${veilBtn}${S.owner ? `<button class="sm warm" data-act="modal" data-type="export-draw" ${veiled ? 'disabled title="Show the names first to export"' : 'title="Download this list as a file"'}>${DOWNLOAD}Export</button>` : ''}<span class="pill">${veiled ? 'Hidden' : 'Admin only'}</span></div>
     <div class="scroll"><table class="pairing"><tr><th class="giver" colspan="2">Giver</th><th class="to">Gives to</th><th>Their wishlist</th><th>Envelope</th></tr>${approved.map((m) => { const t = veiled ? null : byId(m.target); return `<tr>
       <td class="giver"><span class="num">${pad(m.no)}</span> <b>${esc(m.name)}</b></td><td class="arrow" aria-hidden="true">→</td>
       <td class="to">${veiled ? mask : t ? `<span class="num">${pad(t.no)}</span> <b>${esc(t.name)}</b>` : '—'}</td><td>${veiled ? mask : t ? `${t.wishCount}/${e.wishMax}` : '—'}</td>
