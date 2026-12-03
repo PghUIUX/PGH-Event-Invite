@@ -778,3 +778,135 @@ test('export the result of the draw: only after it is sent, and only while the n
   await fail(db, 'GET', `/api/admin/events/${bl.e.id}/results`, 409, { token: bl.token });
   await fail(db, 'GET', path('results'), 401, {});
 });
+
+test('an admin invites another admin to run one event together; the invited admin accepts or rejects', async () => {
+  const { db } = setup();
+  const boss = (await ok(db, 'POST', '/api/admin/login', { body: { email: 'boss@pgh.test', password: 'correct horse' } })).token;
+  const mk = async (email) => {
+    await ok(db, 'POST', '/api/admin/admins', { token: boss, body: { email, password: 'sub-password' } });
+    return (await ok(db, 'POST', '/api/admin/login', { body: { email, password: 'sub-password' } })).token;
+  };
+  const A = await mk('a@pgh.test'), B = await mk('b@pgh.test'), C = await mk('c@pgh.test');
+  const ev = await ok(db, 'POST', '/api/admin/events', { token: A, body: { name: 'Shared party', max: 8, budget: 100, wishMax: 3, wishMin: 1 } });
+  const p = (x) => `/api/admin/events/${ev.id}${x ? '/' + x : ''}`;
+  const inbox = (t) => ok(db, 'GET', '/api/admin/notifications', { token: t });
+  const owned = await ok(db, 'GET', p(''), { token: A });
+  assert.equal(owned.role, 'owner'); assert.deepEqual(owned.collaborators, []); assert.deepEqual(owned.invites, []); assert.equal(owned.ownerLabel, 'a@pgh.test');
+  // who can be invited: an existing admin account, matched by email in any case
+  await fail(db, 'POST', p('collaborators'), 404, { token: A, body: { email: 'nobody@pgh.test' } });
+  await fail(db, 'POST', p('collaborators'), 400, { token: A, body: { email: '' } });
+  await fail(db, 'POST', p('collaborators'), 409, { token: A, body: { email: 'boss@pgh.test' } }); // the super admin sees everything already
+  await fail(db, 'POST', p('collaborators'), 409, { token: A, body: { email: 'A@PGH.test' } });   // already the owner
+  await fail(db, 'POST', p('collaborators'), 404, { token: B, body: { email: 'c@pgh.test' } });   // B cannot even see the event yet
+  // invite B: nothing is shared yet, but B has a notification with an open invitation
+  const invited = await ok(db, 'POST', p('collaborators'), { token: A, body: { email: 'B@PGH.test' } });
+  assert.deepEqual(invited.collaborators, []); assert.deepEqual(invited.invites.map((x) => x.email), ['b@pgh.test']);
+  await fail(db, 'POST', p('collaborators'), 409, { token: A, body: { email: 'b@pgh.test' } }); // already invited
+  await fail(db, 'GET', p(''), 404, { token: B });
+  assert.deepEqual((await ok(db, 'GET', '/api/admin/events', { token: B })).events, []);
+  const n1 = await inbox(B);
+  assert.equal(n1.unread, 1); assert.equal(n1.items[0].type, 'invite'); assert.equal(n1.items[0].open, true);
+  assert.equal(n1.items[0].eventId, ev.id); assert.equal(n1.items[0].eventName, 'Shared party'); assert.equal(n1.items[0].from, 'a@pgh.test');
+  assert.equal((await inbox(A)).unread, 0);
+  // C is invited and says no: nothing is shared, A is told, the invitation is gone
+  await ok(db, 'POST', p('collaborators'), { token: A, body: { email: 'c@pgh.test' } });
+  assert.equal((await inbox(C)).items[0].open, true);
+  await ok(db, 'POST', `/api/admin/invites/${ev.id}/reject`, { token: C });
+  await fail(db, 'POST', `/api/admin/invites/${ev.id}/reject`, 410, { token: C }); // answering twice
+  await fail(db, 'POST', `/api/admin/invites/${ev.id}/accept`, 410, { token: C });
+  await fail(db, 'GET', p(''), 404, { token: C });
+  assert.equal((await inbox(C)).items[0].open, false);
+  const afterNo = await inbox(A);
+  assert.equal(afterNo.items[0].type, 'declined'); assert.equal(afterNo.items[0].from, 'c@pgh.test'); assert.equal(afterNo.unread, 1);
+  assert.deepEqual((await ok(db, 'GET', p(''), { token: A })).invites.map((x) => x.email), ['b@pgh.test']);
+  // B says yes: B now has the event, and A is told
+  await fail(db, 'POST', `/api/admin/invites/${ev.id}/accept`, 410, { token: A }); // only the invited admin can answer
+  assert.equal((await ok(db, 'POST', `/api/admin/invites/${ev.id}/accept`, { token: B })).ok, true);
+  const list = (await ok(db, 'GET', '/api/admin/events', { token: B })).events;
+  assert.equal(list.length, 1); assert.equal(list[0].role, 'collab'); assert.equal(list[0].by, 'a@pgh.test');
+  const seen = await ok(db, 'GET', p(''), { token: B });
+  assert.equal(seen.role, 'collab'); assert.equal(typeof seen.me, 'number'); assert.deepEqual(seen.invites, []);
+  assert.equal((await inbox(A)).items[0].type, 'accepted');
+  // reading clears the badge but keeps the messages
+  await ok(db, 'POST', '/api/admin/notifications/read', { token: A });
+  const read = await inbox(A);
+  assert.equal(read.unread, 0); assert.equal(read.items.length, 2);
+  // B runs the event together with A
+  for (const n of ['P1', 'P2', 'P3']) await join(db, ev.code, n);
+  for (const m of (await ok(db, 'GET', p(''), { token: B })).members) await ok(db, 'POST', p(`members/${m.id}/approve`), { token: B });
+  assert.equal((await ok(db, 'PATCH', p('details'), { token: B, body: { name: 'Shared party 2', desc: '', max: 9, budget: 100, wishMax: 3, wishMin: 1 } })).name, 'Shared party 2');
+  await ok(db, 'POST', p('preview'), { token: B });
+  assert.equal((await ok(db, 'GET', p(''), { token: A })).preview.n, 1, 'A sees the draft B made');
+  assert.equal((await ok(db, 'POST', p('confirm'), { token: A })).drawn, true);
+  // what an added admin cannot do
+  await fail(db, 'DELETE', p(''), 403, { token: B });
+  await fail(db, 'POST', p('collaborators'), 403, { token: B, body: { email: 'c@pgh.test' } });
+  // C is invited again and accepts; B cannot remove C
+  await ok(db, 'POST', p('collaborators'), { token: A, body: { email: 'c@pgh.test' } });
+  await ok(db, 'POST', `/api/admin/invites/${ev.id}/accept`, { token: C });
+  const cId = (await ok(db, 'GET', p(''), { token: A })).collaborators.find((x) => x.email === 'c@pgh.test').id;
+  await fail(db, 'DELETE', p(`collaborators/${cId}`), 403, { token: B });
+  // the owner removes B: B loses access at once and is told
+  const bId = seen.me;
+  const after = await ok(db, 'DELETE', p(`collaborators/${bId}`), { token: A });
+  assert.deepEqual(after.collaborators.map((x) => x.email), ['c@pgh.test']);
+  await fail(db, 'GET', p(''), 404, { token: B });
+  const bNotes = await inbox(B);
+  assert.equal(bNotes.items[0].type, 'removed'); assert.equal(bNotes.items[0].from, 'a@pgh.test'); assert.equal(bNotes.unread, 2, 'the invitation B never opened, plus this one');
+  // C leaves on their own, and A is told
+  assert.equal((await ok(db, 'DELETE', p(`collaborators/${cId}`), { token: C })).left, true);
+  await fail(db, 'GET', p(''), 404, { token: C });
+  assert.equal((await inbox(A)).items[0].type, 'left');
+  // the owner can take back an invitation that has not been answered
+  await ok(db, 'POST', p('collaborators'), { token: A, body: { email: 'b@pgh.test' } });
+  const cancelled = await ok(db, 'DELETE', p(`collaborators/${bId}`), { token: A });
+  assert.deepEqual(cancelled.invites, []);
+  assert.equal((await inbox(B)).items.find((x) => x.type === 'invite').open, false, 'the newest invitation shows as closed once taken back');
+  await fail(db, 'POST', `/api/admin/invites/${ev.id}/accept`, 410, { token: B });
+  // the super admin owns every event too: inviting from there tells the super admin when answered
+  await ok(db, 'POST', p('collaborators'), { token: boss, body: { email: 'b@pgh.test' } });
+  assert.equal((await inbox(B)).items[0].from, 'Super admin');
+  await ok(db, 'POST', `/api/admin/invites/${ev.id}/accept`, { token: B });
+  assert.equal((await inbox(boss)).items[0].type, 'accepted');
+  // deleting an admin account clears their shared events, open invitations and inbox
+  await ok(db, 'POST', p('collaborators'), { token: A, body: { email: 'c@pgh.test' } });
+  const cAccount = (await ok(db, 'GET', '/api/admin/admins', { token: boss })).admins.find((x) => x.email === 'c@pgh.test').id;
+  await ok(db, 'DELETE', `/api/admin/admins/${cAccount}`, { token: boss });
+  assert.deepEqual((await ok(db, 'GET', p(''), { token: A })).invites, []);
+  assert.equal(db.notices[String(cAccount)], undefined);
+  // only the owner can delete, and then it is gone for everyone
+  assert.equal((await call(db, 'DELETE', p(''), { token: A })).status, 200);
+  await fail(db, 'GET', p(''), 409, { token: boss });
+  await fail(db, 'GET', '/api/admin/notifications', 401, {});
+});
+
+test('the same admin can be logged in on several devices at once', async () => {
+  const { db } = setup();
+  const login = (email, password) => ok(db, 'POST', '/api/admin/login', { body: { email, password } });
+  // super admin: three devices at once, all stay valid
+  const phone = (await login('boss@pgh.test', 'correct horse')).token;
+  const laptop = (await login('boss@pgh.test', 'correct horse')).token;
+  const tablet = (await login('boss@pgh.test', 'correct horse')).token;
+  assert.equal(new Set([phone, laptop, tablet]).size, 3);
+  for (const t of [phone, laptop, tablet]) await ok(db, 'GET', '/api/admin/events', { token: t });
+  // logging out on one device leaves the others signed in
+  await ok(db, 'POST', '/api/admin/logout', { token: laptop });
+  await fail(db, 'GET', '/api/admin/events', 401, { token: laptop });
+  await ok(db, 'GET', '/api/admin/events', { token: phone });
+  await ok(db, 'GET', '/api/admin/events', { token: tablet });
+  // a sub admin too
+  await ok(db, 'POST', '/api/admin/admins', { token: phone, body: { email: 'sub@pgh.test', password: 'sub-password' } });
+  const s1 = (await login('sub@pgh.test', 'sub-password')).token;
+  const s2 = (await login('sub@pgh.test', 'sub-password')).token;
+  await ok(db, 'GET', '/api/admin/events', { token: s1 });
+  await ok(db, 'GET', '/api/admin/events', { token: s2 });
+  // two devices share one event without getting in each other's way
+  const e = await ok(db, 'POST', '/api/admin/events', { token: s1, body: { name: 'Both devices', max: 4, budget: 50, wishMax: 2, wishMin: 1 } });
+  assert.equal((await ok(db, 'GET', `/api/admin/events/${e.id}`, { token: s2 })).name, 'Both devices');
+  // changing that admin's password signs out all of their devices at once
+  const id = (await ok(db, 'GET', '/api/admin/admins', { token: phone })).admins[0].id;
+  await ok(db, 'PATCH', `/api/admin/admins/${id}`, { token: phone, body: { password: 'new-password-1' } });
+  await fail(db, 'GET', '/api/admin/events', 401, { token: s1 });
+  await fail(db, 'GET', '/api/admin/events', 401, { token: s2 });
+  await ok(db, 'GET', '/api/admin/events', { token: phone }); // the super admin's devices are not affected
+});

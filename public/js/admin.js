@@ -37,7 +37,7 @@ let timer = null;
 
 export function start(el, parts) {
   root = el;
-  S = { owner: !!tok() && get('gx-owner') === '1', view: tok() ? 'loading' : 'login', route: parts, events: [], trash: [], ev: null, tab: 'people', modal: null, err: '', note: '', info: '', synced: null, busy: false, setup: false, noAdmin: false };
+  S = { notes: { items: [], unread: 0 }, popped: new Set(), owner: !!tok() && get('gx-owner') === '1', view: tok() ? 'loading' : 'login', route: parts, events: [], trash: [], ev: null, tab: 'people', modal: null, err: '', note: '', info: '', synced: null, busy: false, setup: false, noAdmin: false };
   clearInterval(timer);
   timer = setInterval(() => { if (tok() && !S.modal && !S.busy && !document.hidden) load(true); }, AUTO_REFRESH_MS);
   if (tok()) load(); else status();
@@ -62,14 +62,26 @@ function startShuffle() {
 export function stop() { clearInterval(timer); clearInterval(shuffleTimer); document.body.classList.remove('super', 'dark'); root = null; S = null; }
 
 /* ---------- data ---------- */
+// The admin's own notifications: invitations to help run an event, and updates about them.
+async function loadNotes() {
+  try { S.notes = await api('/api/admin/notifications', { token: tok() }); } catch { /* the page still works without it */ }
+}
+// A new invitation pops up once per page, with Accept and Reject. "Cancel" leaves it in the bell for later.
+function maybeInvitePopup() {
+  if (!S || S.modal || S.view === 'login' || S.view === 'loading') return;
+  const n = ((S.notes && S.notes.items) || []).find((x) => x.type === 'invite' && x.open && !S.popped.has(x.eventId));
+  if (n) { S.popped.add(n.eventId); S.modal = { type: 'invite-popup', n, err: '' }; }
+}
 async function load(quiet) {
   if (!S) return;
   try {
     if (S.route[0] === 'event') { S.ev = await api(`/api/admin/events/${S.route[1]}`, { token: tok() }); S.view = 'event'; }
     else { const r = await api('/api/admin/events', { token: tok() }); S.events = r.events; S.trash = r.trash; S.owner = r.owner; set('gx-owner', r.owner ? '1' : ''); S.view = 'list'; if (r.owner && S.main === 'admins') S.team = await api('/api/admin/admins', { token: tok() }); }
     S.synced = Date.now();
+    await loadNotes();
     if (!quiet) S.err = '';
   } catch (e) { fail(e, quiet); }
+  maybeInvitePopup();
   draw();
 }
 function fail(e, quiet) {
@@ -77,7 +89,7 @@ function fail(e, quiet) {
   // Only a missing event sends you back to the list. Any other "not found" means this server does not have the
   // action yet (it was not restarted or redeployed), so say that and stay on the page.
   if (e.status === 404 && S.route[0] === 'event' && /event not found/i.test(e.message)) { location.hash = '#/admin'; return; }
-  if (e.status === 404) e.message = 'The server does not know this action yet. Restart or redeploy the server with the latest files, then try again.';
+  if (e.status === 404 && /^not found\.?$/i.test(e.message)) e.message ='The server does not know this action yet. Restart or redeploy the server with the latest files, then try again.';
   if (!quiet) S.err = e.message;
 }
 async function run(fn, { keepModal = false } = {}) {
@@ -163,6 +175,26 @@ export async function act(name, el) {
     case 'toggle-lock': return run(async () => { S.ev = await post(evPath('/lock'), { locked: !S.ev.wishLocked }); });
     case 'veil': return run(async () => { S.ev = await post(evPath('/veil')); S.msg = 'The names are hidden. Press Show names to see them again.'; });
     case 'unveil': return run(async () => { S.ev = await post(evPath('/unveil')); S.msg = 'The names are showing.'; });
+    case 'notes': return run(async () => {
+      await loadNotes();
+      S.modal = { type: 'notes', fresh: ((S.notes && S.notes.items) || []).filter((n) => !n.read).map((n) => n.id), err: '' };
+      await post('/api/admin/notifications/read'); // opening the list marks everything as seen
+      S.notes.unread = 0;
+    }, { keepModal: true });
+    case 'invite-accept': case 'invite-reject': { const accept = name === 'invite-accept', stay = S.modal && S.modal.type === 'notes'; const fresh = stay ? S.modal.fresh : null;
+      return run(async () => {
+        await post(`/api/admin/invites/${d.id}/${accept ? 'accept' : 'reject'}`);
+        S.msg = accept ? 'You joined the event. It is in your list now.' : 'Invitation rejected.';
+        await loadNotes();
+        if (S.route[0] !== 'event') { const r = await api('/api/admin/events', { token: tok() }); S.events = r.events; S.trash = r.trash; }
+        if (stay) S.modal = { type: 'notes', fresh, err: '' };
+      }, { keepModal: stay }); }
+    case 'add-collab': return run(async () => { S.ev = await post(evPath('/collaborators'), { email: val('colEmail') }); S.msg = 'Invitation sent. They will see it in their notifications, and can accept or reject it.'; });
+    case 'del-collab': return run(async () => {
+      const r = await api(evPath(`/collaborators/${d.id}`), { method: 'DELETE', token: tok() });
+      if (r.left) { location.hash = '#/admin'; return; } // you left: back to your events
+      S.ev = r; S.msg = 'Admin removed from this event.';
+    });
     case 'cancel-draw': return run(async () => { S.ev = await post(evPath('/cancel-draw')); S.msg = 'Draw cancelled. Nothing was sent to participants.'; });
     case 'preview': return run(async () => { S.ev = await post(evPath('/preview')); startShuffle(); });
     case 'confirm-draw': return run(async () => { S.ev = await post(evPath('/confirm')); S.msg = 'Draw confirmed. The envelopes are now with the participants.' + (S.ev.blind ? '' : ' The names are hidden on this screen: press Show names to see them.'); });
@@ -216,7 +248,7 @@ function draw() {
 }
 function shell(inner) {
   return `<header class="top"><div class="brand"><b>PGH 收金哥</b><small class="${S.owner ? 'sa-badge' : ''}">${S.owner ? 'Super admin console' : 'Admin console'}</small></div>
-    <div class="row"><small>${S.synced ? 'Updated ' + timeOf(S.synced) : ''}</small><button class="sm violet" data-act="history"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4v4.5h4.5"/><path d="M12 7.5V12l3 1.8"/></svg>History${S.trash && S.trash.length ? `<span class="notif" aria-label="${S.trash.length} recently deleted">${S.trash.length > 9 ? '9+' : S.trash.length}</span>` : ''}</button>${S.owner ? `<button class="sm grey icononly" data-act="dark" title="${dark ? 'Light mode' : 'Dark mode'}" aria-label="${dark ? 'Switch to light mode' : 'Switch to dark mode'}" aria-pressed="${dark}">${dark ? '<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>' : '<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>'}</button>` : ''}<button class="sm mint icononly" data-act="refresh" title="Refresh" aria-label="Refresh"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></button><button class="sm rose icononly" data-act="modal" data-type="logout" title="Log out" aria-label="Log out"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg></button></div></header>
+    <div class="row"><small>${S.synced ? 'Updated ' + timeOf(S.synced) : ''}</small><button class="sm warm icononly bell" data-act="notes" title="Notifications" aria-label="Notifications${S.notes && S.notes.unread ? ', ' + S.notes.unread + ' new' : ''}"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>${S.notes && S.notes.unread ? `<span class="notif">${S.notes.unread > 9 ? '9+' : S.notes.unread}</span>` : ''}</button><button class="sm violet" data-act="history"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4v4.5h4.5"/><path d="M12 7.5V12l3 1.8"/></svg>History${S.trash && S.trash.length ? `<span class="notif" aria-label="${S.trash.length} recently deleted">${S.trash.length > 9 ? '9+' : S.trash.length}</span>` : ''}</button>${S.owner ? `<button class="sm grey icononly" data-act="dark" title="${dark ? 'Light mode' : 'Dark mode'}" aria-label="${dark ? 'Switch to light mode' : 'Switch to dark mode'}" aria-pressed="${dark}">${dark ? '<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>' : '<svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>'}</button>` : ''}<button class="sm mint icononly" data-act="refresh" title="Refresh" aria-label="Refresh"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></button><button class="sm rose icononly" data-act="modal" data-type="logout" title="Log out" aria-label="Log out"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg></button></div></header>
     ${S.err ? `<div class="banner bad" role="alert">${esc(S.err)}</div>` : ''}${S.msg ? `<div class="banner ok" role="status">${esc(S.msg)}</div>` : ''}${inner}`;
 }
 function loginView() {
@@ -250,7 +282,7 @@ function listView() {
   const cards = S.events.map((e) => `
     <div class="card ev" style="margin:0" role="button" tabindex="0" aria-label="Open ${esc(e.name)}" data-act="open" data-id="${e.id}">
       <div class="row"><h3 class="grow">${esc(e.name)}</h3><span class="pill ${e.ended ? '' : e.drawn ? 'ok' : 'wait'}">${e.ended ? 'Ended' : e.drawn ? 'Drawn' : 'Collecting'}</span><button class="iconbtn" style="margin-left:8px" data-act="card-edit" data-id="${e.id}" title="Edit event" aria-label="Edit ${esc(e.name)}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button></div>
-      <p class="muted" style="margin-bottom:12px">${esc(e.desc || 'No description')}</p>${S.owner && e.by !== 'Super admin' ? `<p style="margin:-6px 0 10px"><small>Created by ${esc(e.by)}</small></p>` : ''}
+      <p class="muted" style="margin-bottom:12px">${esc(e.desc || 'No description')}</p>${(() => { const bits = []; if (e.role === 'collab') bits.push('Shared with you by ' + esc(e.by)); else { if (S.owner && e.by !== 'Super admin') bits.push('Created by ' + esc(e.by)); if (e.shared) bits.push('Shared with ' + plural(e.shared, 'admin')); } return bits.length ? `<p style="margin:-6px 0 10px"><small>${bits.join(' · ')}</small></p>` : ''; })()}
       <div class="row" style="gap:18px;margin-bottom:12px">
         <div><b>${e.approved}/${e.max}</b><br><small>Approved</small></div>
         <div><b>${e.saved}/${e.approved}</b><br><small>Saved</small></div>
@@ -332,6 +364,14 @@ function eventView() {
     <small>You are taking part, so nobody can see who gives to whom here, not even you.</small></div>` : '';
   const blindDraft = !e.drawn && e.blind && e.preview ? `<div class="card draft"><div class="row"><h3 class="grow">Draft pairing <small>#${e.preview.n}</small></h3><span class="pill wait">Draft · hidden</span></div>
     <p class="muted" style="margin:6px 0 0">The names are drawn, but nobody can see them, not even you, because you are taking part. Draw again if you want a different draft, or confirm to send the envelopes.</p></div>` : '';
+  // The admins who run this event: the owner, plus any admin the owner added (they can manage it, but not delete it or add admins).
+  const isOwner = e.role === 'owner';
+  const teamCard = `<div class="card tight"><h3 style="margin:0 0 2px;font-size:15px">Event admins</h3>
+    <p class="muted" style="margin:0 0 8px"><small>${isOwner ? 'Invite another admin so you can run this event together. They get a notification and can accept or reject. Once they accept, they can manage it, but cannot delete it or invite more admins.' : 'You are helping to run this event. You can manage it, but only the owner can delete it or invite admins.'}</small></p>
+    <div class="list"><div><span class="avatar">${esc(ini(e.ownerLabel || '?'))}</span><b class="grow">${esc(e.ownerLabel || '')}</b><span class="pill">Owner</span></div>
+    ${(e.collaborators || []).map((a) => `<div><span class="avatar">${esc(ini(a.email))}</span><span class="grow"><b>${esc(a.email)}</b>${a.id === e.me ? ' <small>(you)</small>' : ''}</span>${isOwner ? `<button class="danger sm" data-act="modal" data-type="del-collab" data-id="${a.id}">Remove</button>` : a.id === e.me ? `<button class="sm" data-act="modal" data-type="del-collab" data-id="${a.id}">Leave</button>` : ''}</div>`).join('')}
+    ${(e.invites || []).map((a) => `<div><span class="avatar">${esc(ini(a.email))}</span><span class="grow"><b>${esc(a.email)}</b><br><small>Waiting for their answer</small></span><span class="pill wait">Invited</span>${isOwner ? `<button class="sm" data-act="modal" data-type="del-collab" data-id="${a.id}">Cancel</button>` : ''}</div>`).join('')}</div>
+    ${isOwner ? `<form data-act="add-collab" autocomplete="off" style="margin-top:8px"><div class="row" style="align-items:flex-end"><div class="grow"><label for="colEmail" style="margin-top:0">Admin's email</label><input id="colEmail" type="email" placeholder="name@company.com" required></div><button class="primary sm" type="submit" style="margin-bottom:3px">Invite admin</button></div></form>` : ''}</div>`;
   const drawBox = e.drawn
     ? `<p class="note g" style="margin-top:10px"><b>Draw done · #${esc(e.sealCode)}</b><br>${e.blind ? 'Nobody sees who gives to whom, not even you.' : e.veiled ? 'The names are hidden on this screen.' : 'Only you see who gives to whom.'}${e.restarts ? ` Restarted ${e.restarts}×.` : ''}</p>
        <div class="row" style="margin-top:10px"><small class="grow">Envelopes opened</small><b>${opened}/${approved.length}</b></div>
@@ -369,6 +409,7 @@ function eventView() {
         <div><div class="row"><div class="grow"><b>Allow wishlist editing</b><br>
           <small>${e.wishLocked ? 'Off: nobody can add, edit or save a wishlist until you turn it on.' : 'On: after the draw, each save sends an update to the person gifting to them.'}</small></div>
           <span class="sw-lbl ${e.wishLocked ? '' : 'on'}">${e.wishLocked ? 'Off' : 'On'}</span><button type="button" class="switch ${e.wishLocked ? '' : 'on'}" role="switch" aria-checked="${!e.wishLocked}" aria-label="Allow wishlist editing" ${e.ended ? 'disabled' : ''} data-act="modal" data-type="wish-toggle"><i></i></button></div></div></div>
+      ${teamCard}
       <div class="card"><h3 style="margin-bottom:0">Draw</h3>
         ${steps.map(([t, d]) => `<div class="check ${d ? 'done' : ''}"><span class="dot">${d ? '✓' : ''}</span><div><b>${t}</b></div></div>`).join('')}
         ${drawBox}</div>
@@ -378,8 +419,8 @@ function eventView() {
 
 function modalView() {
   const m = S.modal, e = S.ev;
-  const box = (title, inner, actions) => `<div class="overlay" data-act="close-modal" data-self><div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2>${inner}
-    <div class="err" role="alert">${esc(m.err || '')}</div><div class="row" style="margin-top:8px">${actions}<button data-act="close-modal">Cancel</button></div></div></div>`;
+  const box = (title, inner, actions, closeLabel = 'Cancel') => `<div class="overlay" data-act="close-modal" data-self><div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2>${inner}
+    <div class="err" role="alert">${esc(m.err || '')}</div><div class="row" style="margin-top:8px">${actions}<button data-act="close-modal">${esc(closeLabel)}</button></div></div></div>`;
   if (m.type === 'settings') {
     const locked = e.drawn || e.ended, on = !!m.edit && !locked, dis = on ? '' : 'disabled';
     const top = locked
@@ -397,10 +438,10 @@ function modalView() {
     <label class="check-row" for="sBlind"><input type="checkbox" id="sBlind" ${e.blind ? 'checked' : ''} ${dis}><span><b>I am also taking part in this event</b><br><small>Hides who gives to whom from the admin screens, so the organiser cannot see who is gifting to them. Can only be changed before the draw.</small></span></label>
     </form>
     <small>${e.members.length} of ${e.max} spots are used${on ? '. The headcount cannot go below the people already in.' : '.'}</small>
-    <div style="border-top:1px solid var(--line);margin-top:16px;padding-top:6px">
+    ${e.role === 'collab' ? '<small style="display:block;margin-top:14px">Only the owner of this event can delete it.</small>' : `<div style="border-top:1px solid var(--line);margin-top:16px;padding-top:6px">
       <button type="button" class="acc" data-act="del-toggle" aria-expanded="${!!m.delOpen}"><span class="grow">Delete this event<br><small>${m.delOpen ? 'Click to hide the delete button.' : 'Click here to show the delete button.'}</small></span><span class="acc-arrow ${m.delOpen ? 'open' : ''}" aria-hidden="true">▾</span></button>
       ${m.delOpen ? '<div class="acc-body"><small class="grow">You can undo a delete within 3 days.</small><button class="danger solid sm" data-act="modal" data-type="delete">Delete event…</button></div>' : ''}
-    </div>`,
+    </div>`}`,
       on ? '<button class="primary" data-act="save-settings">Save changes</button>' : '');
   }
   if (m.type === 'wish-toggle') {
@@ -447,6 +488,28 @@ function modalView() {
   if (m.type === 'export-draw') return box('Save who gives to whom as a PDF?', `<p>A clean one-page list with every giver, who they give to, the recipient's wishlist, and whether each envelope is opened.</p>
     <ul class="muted"><li>A print window opens. Choose <b>Save as PDF</b> as the printer, then save.</li></ul>
     <p class="note"><b>The file shows the full pairing.</b> Keep it private. If you are also taking part, you will see who is gifting to you.</p>`, '<button class="primary" data-act="export-pdf">Save as PDF</button>');
+  if (m.type === 'invite-popup') { const n = m.n || {};
+    return box('You are invited to an event', `<p><b>${esc(n.from || 'An admin')}</b> invited you to help run <b>“${esc(n.eventName || 'an event')}”</b>.</p>
+      <ul class="muted"><li>If you accept, the event appears in your list and you can manage it with them: approve people, change the setup, draw and send the envelopes.</li><li>${esc(n.from || 'They')} stays the owner. Only the owner can delete the event or add other admins.</li><li>You can leave the event any time.</li></ul>`,
+      `<button class="primary" data-act="invite-accept" data-id="${n.eventId}">Accept</button><button class="danger" data-act="invite-reject" data-id="${n.eventId}">Reject</button>`, 'Later'); }
+  if (m.type === 'notes') { const items = (S.notes && S.notes.items) || [];
+    const when = (t) => new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const text = (n) => {
+      const q = `“${esc(n.eventName)}”`;
+      if (n.type === 'invite') return `<b>${esc(n.from)}</b> invited you to help run <b>${q}</b>.`;
+      if (n.type === 'accepted') return `<b>${esc(n.from)}</b> accepted your invitation to <b>${q}</b>.`;
+      if (n.type === 'declined') return `<b>${esc(n.from)}</b> declined your invitation to <b>${q}</b>.`;
+      if (n.type === 'left') return `<b>${esc(n.from)}</b> left <b>${q}</b>.`;
+      if (n.type === 'removed') return `You were removed from <b>${q}</b> by ${esc(n.from)}.`;
+      return esc(n.type);
+    };
+    const row = (n) => `<div class="note-row ${m.fresh && m.fresh.includes(n.id) ? 'fresh' : ''}"><div class="grow"><div>${text(n)}</div><small>${when(n.at)}${n.type === 'invite' && !n.open ? ' · no longer open' : ''}</small></div>${n.type === 'invite' && n.open ? `<div class="row" style="gap:6px;flex:none"><button class="primary sm" data-act="invite-accept" data-id="${n.eventId}">Accept</button><button class="danger sm" data-act="invite-reject" data-id="${n.eventId}">Reject</button></div>` : ''}</div>`;
+    return box('Notifications', items.length ? `<div class="notes-list">${items.map(row).join('')}</div>` : '<p class="muted">No notifications yet. Invitations to help run an event, and updates about them, show up here.</p>', '', 'Close'); }
+  if (m.type === 'del-collab') { const pend = (e.invites || []).find((x) => x.id === m.id); const t = (e.collaborators || []).find((x) => x.id === m.id); const me = t && t.id === e.me;
+    if (pend) return box(`Cancel the invitation to ${pend.email}?`, '<p>They will no longer be able to accept it. You can invite them again later.</p>', `<button class="danger solid" data-act="del-collab" data-id="${m.id}">Cancel invitation</button>`);
+    return me
+      ? box('Leave this event?', '<p>You will no longer see or manage this event. The owner can invite you again later.</p>', `<button class="danger solid" data-act="del-collab" data-id="${m.id}">Leave event</button>`)
+      : box(`Remove ${t ? t.email : 'this admin'}?`, '<p>They lose access to this event at once. The event, its participants and the draw are not changed.</p>', `<button class="danger solid" data-act="del-collab" data-id="${m.id}">Remove admin</button>`); }
   if (m.type === 'cancel-draw') return box('Cancel the draw?', `<p>The draft pairing will be thrown away.</p>
     <ul class="muted"><li><b>Nothing has been sent.</b> Participants never saw it.</li><li>The event goes back to collecting. You can press <b>Draw names</b> again whenever you are ready.</li></ul>`, '<button class="danger solid" data-act="cancel-draw">Yes, cancel the draw</button>');
   if (m.type === 'confirm-draw') { const a = e.members.filter((x) => x.status === 'approved'); const ns = a.filter((x) => !x.submitted).length, pe = e.members.filter((x) => x.status === 'pending').length;

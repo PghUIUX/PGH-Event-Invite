@@ -40,6 +40,10 @@ Drawing names shows a short shuffle and then the draft. **Hide names** (with a w
 
 After the draw is confirmed and the names are showing, the **Who gives to whom** list has an **Export** button. It asks you to confirm, then opens a print window: choose **Save as PDF** as the printer. You get a clean one-page list with each giver, who they give to, the recipient's wishlist and whether each envelope is opened (works in any language). It is refused while the names are hidden and in an event where the organiser takes part (blind), so a file can never be used to get around hiding the names. Keep the file private.
 
+### Run one event with other admins, and notifications
+
+The owner of an event (the admin who made it, or the super admin) can **invite** another admin from the **Event admins** card on the event page, by typing the email of an existing admin account. Nothing is shared until that admin accepts. The invited admin gets a notification: a red number on the **bell** in the top bar, and a pop-up with **Accept** and **Reject** (it appears when they log in, or within about 45 seconds if they already have the page open; **Later** keeps it in the bell). Everything is listed in the bell, and opening it marks it as read. Once accepted, the event appears in their list marked **Shared with you by ...**, and they can manage it: approve people, change the setup, draw, send the envelopes, restart, and so on. Only the owner can delete the event or invite and remove admins. The bell also tells the owner when an invitation is accepted or declined, or when an admin leaves, and tells an admin when they are removed. The owner can cancel an invitation that has not been answered. An admin can **Leave** an event themselves. Removing an admin account removes them from every event and clears their notifications.
+
 ## Two links
 
 - **Admin page:** `https://YOUR-SITE/admin/`. Keep this one to yourself. It is a separate page, so participants never receive the admin screens.

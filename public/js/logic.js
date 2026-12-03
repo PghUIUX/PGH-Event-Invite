@@ -114,12 +114,20 @@ function previewOf(e) { // the draft pairing, only while the approved people are
 // The names are only "hidden" while there is a pairing to hide (a valid draft, or a confirmed draw). If the draft is thrown away
 // (for example someone was approved or removed), there is nothing left to hide, so the setting no longer applies.
 function veiledNow(e) { return !!e.veil && (!!e.drawn || !!previewOf(e)); }
-const adminEvent = (e) => ({
+// Who is who on an event: the owner (the admin who made it, or the super admin), and other admins the owner has added.
+const whoIs = (db, id) => (id == null ? 'Super admin' : ((db.admins || []).find((a) => a.id === id) || {}).email || 'Removed admin');
+const adminEvent = (e, c) => ({
   id: e.id, name: e.name, desc: e.desc, max: e.max, budget: e.budget, wishMax: e.wishMax, wishMin: minReq(e),
   code: e.code, drawn: !!e.drawn, ended: !!e.ended, wishLocked: !!e.wishLocked, sealCode: e.sealCode || null,
   restarts: e.restarts || 0, blind: !!e.blind, veiled: veiledNow(e),
   members: e.members.map((m) => adminMember(m, e.blind || veiledNow(e))),
   preview: (() => { const pv = previewOf(e); return pv ? { n: pv.n, at: pv.at, pairs: e.blind || veiledNow(e) ? null : pv.pairs } : null; })(),
+  // 'owner' may share and delete the event; 'collab' (an admin added by the owner) can manage everything else.
+  role: (() => { const s = c && c.token ? c.db.sessions[c.token] : null; return s ? (canOwn(s, e) ? 'owner' : 'collab') : null; })(),
+  me: (() => { const s = c && c.token ? c.db.sessions[c.token] : null; return s && s.adminId != null ? s.adminId : null; })(),
+  ownerLabel: c ? whoIs(c.db, e.ownerId) : null,
+  collaborators: c ? (e.collaborators || []).map((id) => ({ id, email: whoIs(c.db, id) })) : [],
+  invites: c ? (e.invites || []).map((i) => ({ id: i.adminId, email: whoIs(c.db, i.adminId) })) : [],
 });
 const summary = (e) => {
   const a = approvedOf(e);
@@ -250,6 +258,11 @@ route('DELETE', '/api/admin/admins/:aid', (c) => {
   const id = Number(c.p.aid);
   c.db.admins = (c.db.admins || []).filter((a) => a.id !== id);
   for (const e of c.db.events) if (e.ownerId === id) e.ownerId = null; // their events move to the super admin, nothing is lost
+  for (const e of c.db.events) {
+    if (e.collaborators) e.collaborators = e.collaborators.filter((x) => x !== id); // and they leave shared events
+    if (e.invites) e.invites = e.invites.filter((i) => i.adminId !== id);
+  }
+  if (c.db.notices) delete c.db.notices[String(id)];
   for (const t of Object.keys(c.db.sessions)) if (c.db.sessions[t].adminId === id) delete c.db.sessions[t]; // signed out at once
   return adminsView(c.db);
 });
@@ -281,7 +294,9 @@ route('POST', '/api/admin/import', (c) => {
   return { ok: true, events: c.db.events.length, admins: (c.db.admins || []).length };
 });
 // The super admin sees every event. A sub admin sees only the events they created.
-const mine = (s, e) => !!s.owner || (s.adminId != null && e.ownerId === s.adminId);
+const canOwn = (s, e) => !!s.owner || (s.adminId != null && e.ownerId === s.adminId); // may share and delete the event
+// The super admin sees every event, an admin sees the events they own and the ones another admin shared with them.
+const mine = (s, e) => canOwn(s, e) || (s.adminId != null && (e.collaborators || []).includes(s.adminId));
 function ev(c) {
   const s = admin(c);
   const e = c.db.events.find((x) => x.id === Number(c.p.id));
@@ -297,9 +312,9 @@ function liveEv(c) {
 route('GET', '/api/admin/events', (c) => {
   const s = admin(c);
   const all = c.db.events.filter((e) => mine(s, e));
-  const by = (e) => (e.ownerId == null ? 'Super admin' : ((c.db.admins || []).find((a) => a.id === e.ownerId) || {}).email || 'Removed admin');
+  const by = (e) => whoIs(c.db, e.ownerId);
   return {
-    events: all.filter((e) => !e.deletedAt).map((e) => ({ ...summary(e), by: by(e) })),
+    events: all.filter((e) => !e.deletedAt).map((e) => ({ ...summary(e), by: by(e), role: canOwn(s, e) ? 'owner' : 'collab', shared: (e.collaborators || []).length })),
     trash: all.filter((e) => e.deletedAt).map((e) => ({ id: e.id, name: e.name, members: e.members.length, deletedAt: e.deletedAt, purgeAt: e.deletedAt + 3 * DAY })),
     now: c.now,
     owner: !!s.owner,
@@ -318,9 +333,9 @@ route('POST', '/api/admin/events', (c) => {
   do { code = `${slug(name)}-${rnd(2)}`; } while (c.db.events.some((e) => e.code === code));
   const e = { id: c.db.nextEvent++, name, desc, max, budget, wishMax, wishMin, code, drawn: false, ended: false, wishLocked: false, seq: 0, createdAt: c.now, members: [], ownerId: s.adminId ?? null, blind: c.body.blind === true };
   c.db.events.unshift(e);
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
-route('GET', '/api/admin/events/:id', (c) => adminEvent(liveEv(c)));
+route('GET', '/api/admin/events/:id', (c) => adminEvent(liveEv(c), c));
 
 route('PATCH', '/api/admin/events/:id/settings', (c) => {
   const e = liveEv(c);
@@ -332,7 +347,7 @@ route('PATCH', '/api/admin/events/:id/settings', (c) => {
   e.wishMax = wishMax; e.wishMin = wishMin;
   let back = 0;
   for (const m of approvedOf(e)) if (m.submitted && m.wish.length < wishMin) { m.submitted = false; back++; }
-  return { ...adminEvent(e), sentBack: back };
+  return { ...adminEvent(e, c), sentBack: back };
 });
 // Change the headcount (number of spots) any time before the draw, up or down. It only changes the limit:
 // nobody is ever removed here. To go below the number of people already in, the admin removes people first.
@@ -346,7 +361,7 @@ route('PATCH', '/api/admin/events/:id/headcount', (c) => {
     bad(`There are already ${n} people in this event, so the headcount cannot go below ${n}. Remove or reject ${n - max} first.`, 409, { members: n, approved, pending: n - approved, needRemove: n - max });
   }
   e.max = max;
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 // Edit everything from the create form (name, description, headcount, budget, gift limits) before the draw.
 // All checks run first and nothing changes unless they all pass. The invitation link and people are never touched.
@@ -374,13 +389,13 @@ route('PATCH', '/api/admin/events/:id/details', (c) => {
   Object.assign(e, { name, desc, max, budget, wishMax, wishMin, blind });
   let back = 0;
   for (const m of approvedOf(e)) if (m.submitted && m.wish.length < wishMin) { m.submitted = false; back++; }
-  return { ...adminEvent(e), sentBack: back };
+  return { ...adminEvent(e, c), sentBack: back };
 });
 route('POST', '/api/admin/events/:id/lock', (c) => {
   const e = liveEv(c);
   if (e.ended) bad('The event has ended.', 409);
   e.wishLocked = !!c.body.locked;
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 route('POST', '/api/admin/events/:id/members/:mid/approve', (c) => {
   const e = liveEv(c);
@@ -390,7 +405,7 @@ route('POST', '/api/admin/events/:id/members/:mid/approve', (c) => {
   if (approvedOf(e).length >= e.max) bad('The event is full.', 409);
   m.status = 'approved';
   m.no = ++e.seq;
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 route('POST', '/api/admin/events/:id/members/:mid/reject', (c) => {
   const e = liveEv(c);
@@ -398,7 +413,7 @@ route('POST', '/api/admin/events/:id/members/:mid/reject', (c) => {
   if (!m || m.status !== 'pending') bad('That person is not waiting for approval.', 409);
   e.members = e.members.filter((x) => x !== m);
   killSessions(c.db, e.id, m.id);
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 route('DELETE', '/api/admin/events/:id/members/:mid', (c) => {
   const e = liveEv(c);
@@ -407,14 +422,14 @@ route('DELETE', '/api/admin/events/:id/members/:mid', (c) => {
   if (!m) bad('Participant not found.', 404);
   e.members = e.members.filter((x) => x !== m);
   killSessions(c.db, e.id, m.id);
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 route('POST', '/api/admin/events/:id/members/:mid/reset', (c) => {
   const e = liveEv(c);
   const m = e.members.find((x) => x.id === Number(c.p.mid));
   if (!m || m.reset !== 'requested') bad('There is no reset request for that person.', 409);
   m.reset = c.body.approve ? 'approved' : 'declined';
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 function killSessions(db, eventId, memberId) {
   for (const [t, s] of Object.entries(db.sessions)) if (s.role === 'member' && s.eventId === eventId && s.memberId === memberId) delete db.sessions[t];
@@ -429,7 +444,7 @@ route('POST', '/api/admin/events/:id/draw', (c) => {
   a.forEach((m, i) => { m.target = r[i]; m.opened = false; });
   e.drawn = true; e.preview = null;
   e.sealCode = rnd(2).toUpperCase();
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 // Restart: undo the draw so the event is back to collecting. Everyone's recipient is cleared, saved wishlists stay,
 // and new people can join or be approved again. The admin may raise the participant limit to make room.
@@ -445,7 +460,93 @@ route('POST', '/api/admin/events/:id/preview', (c) => {
   const prev = previewOf(e);
   const r = derange(ids, prev ? prev.pairs : {});
   e.preview = { ids, pairs: Object.fromEntries(ids.map((id, i) => [id, r[i]])), at: c.now, n: (prev ? prev.n : 0) + 1 };
-  return adminEvent(e);
+  return adminEvent(e, c);
+});
+// ---------- sharing an event with other admins, by invitation ----------
+// The owner (or the main admin) invites another admin by the email of an existing admin account. Nothing is shared until
+// that admin accepts. Each admin has a small inbox of notices (invitations and what happened to them).
+const noticeKey = (s) => (s.owner ? 'main' : String(s.adminId));
+const ownerKey = (e) => (e.ownerId == null ? 'main' : String(e.ownerId));
+function notify(db, key, n, now) {
+  db.notices ||= {};
+  const list = (db.notices[key] ||= []);
+  list.push({ id: rnd(4), at: now, read: false, ...n });
+  if (list.length > 60) list.splice(0, list.length - 60);
+}
+const inviteOpen = (db, eventId, s) => {
+  const e = db.events.find((x) => x.id === eventId && !x.deletedAt);
+  return !!e && s.adminId != null && (e.invites || []).some((i) => i.adminId === s.adminId);
+};
+
+route('POST', '/api/admin/events/:id/collaborators', async (c) => {
+  const s = admin(c);
+  const e = liveEv(c);
+  if (!canOwn(s, e)) bad('Only the owner of this event can invite admins.', 403);
+  const email = String(c.body.email || '').trim().toLowerCase();
+  if (!email) bad("Enter the admin's email.");
+  const eh = await sha(email);
+  const superMail = c.env.ADMIN_EMAIL ? await sha(c.env.ADMIN_EMAIL.trim().toLowerCase()) : c.db.admin && c.db.admin.email;
+  if (eh === superMail) bad('The super admin can already see every event.', 409);
+  const a = (c.db.admins || []).find((x) => x.emailHash === eh);
+  if (!a) bad('There is no admin account with that email. The super admin creates admin accounts first.', 404);
+  if (a.id === e.ownerId) bad('That admin already owns this event.', 409);
+  if ((e.collaborators || []).includes(a.id)) bad('That admin is already on this event.', 409);
+  e.invites ||= [];
+  if (e.invites.some((i) => i.adminId === a.id)) bad('That admin has already been invited. Waiting for their answer.', 409);
+  e.invites.push({ adminId: a.id, at: c.now, by: noticeKey(s) }); // who sent it, so the answer reaches them
+  notify(c.db, String(a.id), { type: 'invite', eventId: e.id, eventName: e.name, from: whoIs(c.db, s.owner ? null : s.adminId) }, c.now);
+  return adminEvent(e, c);
+});
+// The invited admin answers.
+route('POST', '/api/admin/invites/:eid/accept', (c) => {
+  const s = admin(c);
+  const eid = Number(c.p.eid);
+  if (!inviteOpen(c.db, eid, s)) bad('That invitation is no longer open.', 410);
+  const e = c.db.events.find((x) => x.id === eid);
+  const sent = e.invites.find((i) => i.adminId === s.adminId);
+  e.invites = e.invites.filter((i) => i.adminId !== s.adminId);
+  e.collaborators ||= [];
+  if (!e.collaborators.includes(s.adminId)) e.collaborators.push(s.adminId);
+  for (const k of new Set([sent.by ?? ownerKey(e), ownerKey(e)])) notify(c.db, k, { type: 'accepted', eventId: e.id, eventName: e.name, from: whoIs(c.db, s.adminId) }, c.now);
+  return { ok: true, eventId: e.id };
+});
+route('POST', '/api/admin/invites/:eid/reject', (c) => {
+  const s = admin(c);
+  const eid = Number(c.p.eid);
+  if (!inviteOpen(c.db, eid, s)) bad('That invitation is no longer open.', 410);
+  const e = c.db.events.find((x) => x.id === eid);
+  const sent = e.invites.find((i) => i.adminId === s.adminId);
+  e.invites = e.invites.filter((i) => i.adminId !== s.adminId);
+  for (const k of new Set([sent.by ?? ownerKey(e), ownerKey(e)])) notify(c.db, k, { type: 'declined', eventId: e.id, eventName: e.name, from: whoIs(c.db, s.adminId) }, c.now);
+  return { ok: true };
+});
+// The owner cancels an open invitation or removes an admin; an admin can also leave on their own.
+route('DELETE', '/api/admin/events/:id/collaborators/:aid', (c) => {
+  const s = admin(c);
+  const e = ev(c);
+  const id = Number(c.p.aid);
+  const leaving = s.adminId != null && id === s.adminId;
+  if (!canOwn(s, e) && !leaving) bad('Only the owner of this event can remove admins.', 403);
+  e.invites = (e.invites || []).filter((i) => i.adminId !== id); // cancels an invitation that has not been answered
+  const was = (e.collaborators || []).includes(id);
+  e.collaborators = (e.collaborators || []).filter((x) => x !== id);
+  if (was && leaving && !canOwn(s, e)) notify(c.db, ownerKey(e), { type: 'left', eventId: e.id, eventName: e.name, from: whoIs(c.db, id) }, c.now);
+  if (was && !leaving) notify(c.db, String(id), { type: 'removed', eventId: e.id, eventName: e.name, from: whoIs(c.db, s.owner ? null : s.adminId) }, c.now);
+  return leaving && !canOwn(s, e) ? { ok: true, left: true } : adminEvent(e, c);
+});
+// Each admin's own notices.
+route('GET', '/api/admin/notifications', (c) => {
+  const s = admin(c);
+  const list = (c.db.notices && c.db.notices[noticeKey(s)]) || [];
+  return {
+    items: list.slice().reverse().map((n) => (n.type === 'invite' ? { ...n, open: inviteOpen(c.db, n.eventId, s) } : n)),
+    unread: list.filter((n) => !n.read).length,
+  };
+});
+route('POST', '/api/admin/notifications/read', (c) => {
+  const s = admin(c);
+  for (const n of (c.db.notices && c.db.notices[noticeKey(s)]) || []) n.read = true;
+  return { ok: true };
 });
 // The result of a confirmed draw as plain rows, for a download. A file would get around "hide names", so this is refused
 // while the names are hidden (and always in a blind event); the admin has to show the names first.
@@ -471,7 +572,7 @@ route('POST', '/api/admin/events/:id/cancel-draw', (c) => {
   const e = liveEv(c);
   if (e.drawn || e.ended) bad('The envelopes are already sent. Use Restart to cancel the draw.', 409);
   e.preview = null; e.veil = null;
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 // Step 2: confirm the draft. Only now do the envelopes go to participants.
 route('POST', '/api/admin/events/:id/confirm', (c) => {
@@ -483,7 +584,7 @@ route('POST', '/api/admin/events/:id/confirm', (c) => {
   e.drawn = true; e.preview = null;
   e.veil = true; // after sending, the names are hidden on screen by default (show them from the result list)
   e.sealCode = rnd(2).toUpperCase();
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 // Hide the names on the admin screens (the server stops sending them), or show them again. The draft can be hidden by
 // the person drawing; once the draw is confirmed the names are hidden by default. No code: the screen asks "are you sure?".
@@ -492,13 +593,13 @@ route('POST', '/api/admin/events/:id/veil', (c) => {
   if (e.blind) bad('The pairings are already hidden from everyone in this event.', 409);
   if (!e.drawn && !previewOf(e)) bad('There are no names to hide yet. Draw the names first.', 409);
   e.veil = true;
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 route('POST', '/api/admin/events/:id/unveil', (c) => {
   const e = liveEv(c);
   if (e.blind) bad('The pairings are hidden from everyone in this event.', 409);
   e.veil = null;
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 route('POST', '/api/admin/events/:id/restart', (c) => {
   const e = liveEv(c);
@@ -514,17 +615,19 @@ route('POST', '/api/admin/events/:id/restart', (c) => {
   }
   e.drawn = false; e.sealCode = null; e.preview = null; e.veil = null;
   e.restarts = (e.restarts || 0) + 1;
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 route('POST', '/api/admin/events/:id/end', (c) => {
   const e = liveEv(c);
   if (!e.drawn) bad('You can end an event after the draw.', 409);
   e.ended = true; e.endedAt = c.now;
   for (const [t, s] of Object.entries(c.db.sessions)) if (s.role === 'member' && s.eventId === e.id) delete c.db.sessions[t];
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 route('DELETE', '/api/admin/events/:id', (c) => {
+  const s = admin(c);
   const e = liveEv(c);
+  if (!canOwn(s, e)) bad('Only the owner of this event can delete it.', 403);
   e.deletedAt = c.now;
   for (const [t, s] of Object.entries(c.db.sessions)) if (s.role === 'member' && s.eventId === e.id) delete c.db.sessions[t];
 });
@@ -532,7 +635,7 @@ route('POST', '/api/admin/events/:id/undo', (c) => {
   const e = ev(c);
   if (!e.deletedAt) bad('That event is not deleted.', 409);
   delete e.deletedAt;
-  return adminEvent(e);
+  return adminEvent(e, c);
 });
 
 /* ---------- participants (reached through the invitation link) ---------- */

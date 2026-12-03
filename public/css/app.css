@@ -382,3 +382,11 @@ body.super.dark table.pairing td.to .num{color:#6FB89A}
   #printSheet b{color:#111}
   #printSheet .ps-warn b{color:#8a1c1c}
 }
+/* notifications */
+button.bell{position:relative}
+.notes-list{max-height:min(60vh,460px);overflow:auto;margin:0 -6px;padding:0 6px}
+.note-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 10px;border-bottom:1px solid var(--line);border-radius:10px}
+.note-row:last-child{border-bottom:0}
+.note-row.fresh{background:#FFF7DD}
+.note-row b{color:var(--strong)}
+body.super.dark .note-row.fresh{background:#3A3116}

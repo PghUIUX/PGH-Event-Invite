@@ -117,3 +117,21 @@ test('sub admins saved inside the old shared record are moved to their own recor
   await req(hub, 'DELETE', '/api/admin/admins/' + id, { token });
   assert.equal(storage.m.has('a:1'), false);
 });
+
+test('invitations and notifications are kept after a restart', async () => {
+  const storage = new FakeStorage();
+  let hub = new Hub({ storage }, env);
+  const boss = await login(hub);
+  for (const email of ['a@pgh.test', 'b@pgh.test']) await req(hub, 'POST', '/api/admin/admins', { token: boss, body: { email, password: 'sub-password' } });
+  const A = (await req(hub, 'POST', '/api/admin/login', { body: { email: 'a@pgh.test', password: 'sub-password' } })).json.token;
+  const B = (await req(hub, 'POST', '/api/admin/login', { body: { email: 'b@pgh.test', password: 'sub-password' } })).json.token;
+  const ev = (await req(hub, 'POST', '/api/admin/events', { token: A, body: { name: 'Team', max: 5, budget: 50, wishMax: 2, wishMin: 1 } })).json;
+  assert.equal((await req(hub, 'POST', `/api/admin/events/${ev.id}/collaborators`, { token: A, body: { email: 'b@pgh.test' } })).status, 200);
+  hub = new Hub({ storage }, env); // restart
+  const inbox = (await req(hub, 'GET', '/api/admin/notifications', { token: B })).json;
+  assert.equal(inbox.unread, 1); assert.equal(inbox.items[0].type, 'invite'); assert.equal(inbox.items[0].open, true);
+  assert.equal((await req(hub, 'POST', `/api/admin/invites/${ev.id}/accept`, { token: B })).status, 200);
+  hub = new Hub({ storage }, env); // restart again
+  assert.equal((await req(hub, 'GET', `/api/admin/events/${ev.id}`, { token: B })).json.role, 'collab');
+  assert.equal((await req(hub, 'GET', '/api/admin/notifications', { token: A })).json.items[0].type, 'accepted');
+});
