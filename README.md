@@ -32,6 +32,14 @@ GitHub Pages is not used any more. If you turned it on earlier, switch it off un
 
 Tick **I am also taking part in this event** when you create the event (or later in **Event setup**, before the draw). Then nobody sees who gives to whom on the admin screens, not even the admin: the draft and the result show only who has opened their envelope. The organiser joins like everyone else through the invitation link and gets their own envelope. This hides the pairing on screen only: the data itself, and the **Export data** backup file, still contain it, so do not open the backup file.
 
+### The super admin can read each wishlist
+
+On the event page, the super admin sees a **View** button next to every participant's wishlist count in the **Participants** list. It opens what that person wrote: each gift and its link, or "Nothing saved yet". Other admins, including the owner of the event and admins invited to help, only see the count. The wishlist text is sent to the super admin's screen only. It does not show anyone who gives to whom.
+
+### Which account am I using?
+
+The top bar of the admin console shows the email of the account you are logged in with, in a small pill next to the Updated time, and the **Log out** pop-up repeats it. This matters when several people or devices use different admin accounts. A login that was made before this existed shows no email until you log in again.
+
 ### Drafts: draw again and pick the one you like
 
 Every time you press **Draw names** or **Draw again**, the draft is kept and numbered: **Draft #1**, **#2**, **#3** and so on (the last 20 are kept). Tap a draft to look at it; the draft with the tick is the one that is sent when you confirm, and the newest is picked by default. Your pick is remembered. Each draft has a small **×** to close a draft you do not want (it asks you to confirm first); the others keep their numbers and a closed number is never reused. If you close the picked draft, the newest one left is picked. Closing the last draft is the same as cancelling the draw. After you send, the Draw box says which draft was used. Cancelling the draw, or approving or removing someone, throws all the drafts away. When the names are hidden you cannot compare drafts.
@@ -74,14 +82,25 @@ Accounts are one-time: they work only for the event whose link was used, and the
 
 ## Try it on your computer
 
-Needs Node 20 or newer. No install step.
+Needs Node 20.19 or newer.
+
+### While you are editing: `npm run dev` (refreshes by itself)
+
+```bash
+npm install    # once: installs Vite, the tool that refreshes the browser for you
+npm run dev    # then open http://localhost:5173   admin: http://localhost:5173/admin/  (admin@example.com / admin123)
+```
+
+Leave it running. Save a file and the browser refreshes by itself in a fraction of a second: pages (`public/js`, `public/admin`, `public/index.html`), styles (`public/css`) and also the server rules (`public/js/logic.js`), which no longer need a restart. You stay logged in after a refresh. Data is kept in `dev-data.json`, the same file `npm start` uses. To use it on a phone on the same Wi-Fi, run `npm run dev -- --host` and open the Network address it prints. This is only for working on your computer; the live site is deployed as before.
+
+### Just trying it: `npm start` (no install)
 
 ```bash
 npm start      # participants: http://localhost:8080   admin: http://localhost:8080/admin/  (admin@example.com / admin123)
 npm test       # runs the tests
 ```
 
-`npm start` is a small local server that keeps data in `dev-data.json`. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` first to use your own admin login. To test with phones on the same Wi-Fi, open `http://YOUR-COMPUTER-IP:8080` on the phone.
+`npm start` is a small local server that keeps data in `dev-data.json`. It does not refresh by itself: press Refresh after a change, and stop and start it again after changing `public/js/logic.js`. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` first (for either command) to use your own admin login.
 
 ## Not included
 

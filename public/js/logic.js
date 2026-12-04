@@ -102,9 +102,11 @@ function recipientOf(e, m) {
   return t ? { name: t.name, wish: t.wish } : null;
 }
 // `blind` events (the organiser is taking part): nobody sees who gives to whom on the admin screens, not even the admin.
-const adminMember = (m, blind) => ({
+// `withWish`: only the super admin's screen gets what each person wrote in their wishlist; other admins get just the count.
+const adminMember = (m, blind, withWish) => ({
   id: m.id, name: m.name, no: m.no, status: m.status, wishCount: m.wish.length, submitted: m.submitted,
   reset: m.reset, target: blind ? null : m.target, opened: !!m.opened,
+  ...(withWish ? { wish: m.wish.map((g) => ({ desc: g.desc || g.name || '', url: g.url || '' })) } : {}), // older items had a name and price
 });
 function approvedIds(e) { return approvedOf(e).map((m) => m.id).sort((x, y) => x - y); }
 function previewOf(e) { // the draft pairing, only while the approved people are still exactly the ones it was drawn for
@@ -124,7 +126,7 @@ const adminEvent = (e, c) => ({
   id: e.id, name: e.name, desc: e.desc, max: e.max, budget: e.budget, wishMax: e.wishMax, wishMin: minReq(e),
   code: e.code, drawn: !!e.drawn, ended: !!e.ended, wishLocked: !!e.wishLocked, sealCode: e.sealCode || null,
   restarts: e.restarts || 0, blind: !!e.blind, veiled: veiledNow(e),
-  members: e.members.map((m) => adminMember(m, e.blind || veiledNow(e))),
+  members: e.members.map((m) => adminMember(m, e.blind || veiledNow(e), !!(c && c.token && c.db.sessions[c.token] && c.db.sessions[c.token].owner))),
   drawnFrom: e.drawnFrom || null,
   preview: (() => {
     const pv = previewOf(e);
@@ -203,13 +205,14 @@ route('POST', '/api/admin/setup', async (c) => {
   if (pw.length < 8 || pw.length > 100) bad('Password must be 8 to 100 characters.');
   const salt = rnd(8);
   c.db.admin = { email: await sha(email), salt, hash: await sha(salt + pw) };
-  return { token: newSession(c.db, { role: 'admin', owner: true }, 12 * 60 * MIN, c.now), owner: true };
+  return { token: newSession(c.db, { role: 'admin', owner: true, email }, 12 * 60 * MIN, c.now), owner: true };
 });
 route('POST', '/api/admin/login', async (c) => {
   if (!hasAdmin(c)) bad('Create the admin account first.', 503);
   const f = c.db.adminFails;
   if (f.until > c.now) bad(`Too many wrong tries. Try again in ${Math.ceil((f.until - c.now) / MIN)} minute(s).`, 429);
-  const mail = await sha(String(c.body.email || '').trim().toLowerCase());
+  const typed = String(c.body.email || '').trim().toLowerCase();
+  const mail = await sha(typed);
   const pass = String(c.body.password || '');
   let okMail, okPass;
   if (c.env.ADMIN_EMAIL && c.env.ADMIN_PASSWORD) {
@@ -227,8 +230,10 @@ route('POST', '/api/admin/login', async (c) => {
     bad('Email or password is wrong.', 401);
   }
   f.n = 0;
-  return { token: newSession(c.db, { role: 'admin', owner, adminId: extra ? extra.id : null }, 12 * 60 * MIN, c.now), owner };
+  return { token: newSession(c.db, { role: 'admin', owner, adminId: extra ? extra.id : null, email: extra ? extra.email : typed }, 12 * 60 * MIN, c.now), owner };
 });
+// Which account this login is, so the screen can show it. (A login made before this existed has no email: null.)
+route('GET', '/api/admin/me', (c) => { const s = admin(c); return { email: s.email || null, owner: !!s.owner }; });
 route('POST', '/api/admin/logout', (c) => { delete c.db.sessions[c.token]; });
 
 /* sub admins */

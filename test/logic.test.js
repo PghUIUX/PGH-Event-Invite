@@ -1040,3 +1040,58 @@ test('close a draft you do not want: the others keep their numbers, and the pick
   assert.equal((await ok(db, 'POST', path('preview'), { token })).preview.n, 1, 'numbering starts again from an empty list');
   await fail(db, 'POST', path('discard-draft'), 401, { body: { n: 1 } });
 });
+
+test('the super admin can see what each person wrote in their wishlist; other admins only see the count', async () => {
+  const { db } = setup();
+  const boss = (await ok(db, 'POST', '/api/admin/login', { body: { email: 'boss@pgh.test', password: 'correct horse' } })).token;
+  await ok(db, 'POST', '/api/admin/admins', { token: boss, body: { email: 'a@pgh.test', password: 'sub-password' } });
+  const A = (await ok(db, 'POST', '/api/admin/login', { body: { email: 'a@pgh.test', password: 'sub-password' } })).token;
+  const ev = await ok(db, 'POST', '/api/admin/events', { token: A, body: { name: 'Wishes', max: 6, budget: 50, wishMax: 3, wishMin: 1 } });
+  const p = (x) => `/api/admin/events/${ev.id}${x ? '/' + x : ''}`;
+  const tk = {};
+  for (const n of ['Mei', 'Ben', 'Cat']) tk[n] = await join(db, ev.code, n);
+  for (const m of (await ok(db, 'GET', p(''), { token: A })).members) await ok(db, 'POST', p(`members/${m.id}/approve`), { token: A });
+  await ok(db, 'PUT', '/api/me/wishlist', { token: tk.Mei, body: { wish: [{ desc: 'Blue mug', url: 'https://shop.test/mug' }, { desc: 'Surprise me' }] } });
+  // an item saved the old way (a name and a price) still shows
+  db.events.find((x) => x.id === ev.id).members.find((m) => m.name === 'Ben').wish = [{ name: 'Old book', price: 20 }];
+  const sa = (await ok(db, 'GET', p(''), { token: boss })).members;
+  const byName = (list, n) => list.find((m) => m.name === n);
+  assert.deepEqual(byName(sa, 'Mei').wish, [{ desc: 'Blue mug', url: 'https://shop.test/mug' }, { desc: 'Surprise me', url: '' }]);
+  assert.deepEqual(byName(sa, 'Ben').wish, [{ desc: 'Old book', url: '' }]);
+  assert.deepEqual(byName(sa, 'Cat').wish, [], 'nothing saved yet');
+  // the owner of the event, who is not the super admin, gets the count but not the contents
+  const own = (await ok(db, 'GET', p(''), { token: A })).members;
+  assert.equal(byName(own, 'Mei').wishCount, 2);
+  assert.ok(own.every((m) => !('wish' in m)), 'no wishlist text for a normal admin');
+  assert.ok(!JSON.stringify(await ok(db, 'GET', p(''), { token: A })).includes('Blue mug'));
+  // an admin invited to help does not get it either
+  await ok(db, 'POST', '/api/admin/admins', { token: boss, body: { email: 'b@pgh.test', password: 'sub-password' } });
+  const B = (await ok(db, 'POST', '/api/admin/login', { body: { email: 'b@pgh.test', password: 'sub-password' } })).token;
+  await ok(db, 'POST', p('collaborators'), { token: A, body: { email: 'b@pgh.test' } });
+  await ok(db, 'POST', `/api/admin/invites/${ev.id}/accept`, { token: B });
+  assert.ok((await ok(db, 'GET', p(''), { token: B })).members.every((m) => !('wish' in m)));
+  // the super admin still sees it after an event update (it comes with every view of the event)
+  assert.ok(byName((await ok(db, 'POST', p('preview'), { token: boss })).members, 'Mei').wish.length === 2);
+});
+
+test('an admin can ask which account they are logged in with', async () => {
+  const { db } = setup();
+  await fail(db, 'GET', '/api/admin/me', 401, {});
+  // the super admin: whatever case they typed, the same account
+  const boss = (await ok(db, 'POST', '/api/admin/login', { body: { email: 'BOSS@pgh.test', password: 'correct horse' } })).token;
+  assert.deepEqual(await ok(db, 'GET', '/api/admin/me', { token: boss }), { email: 'boss@pgh.test', owner: true });
+  // a sub admin: their own account, from their saved email
+  await ok(db, 'POST', '/api/admin/admins', { token: boss, body: { email: 'Helper@PGH.test', password: 'sub-password' } });
+  const sub = (await ok(db, 'POST', '/api/admin/login', { body: { email: ' HELPER@pgh.test ', password: 'sub-password' } })).token;
+  assert.deepEqual(await ok(db, 'GET', '/api/admin/me', { token: sub }), { email: 'helper@pgh.test', owner: false });
+  // two devices, two accounts: each login knows its own
+  const sub2 = (await ok(db, 'POST', '/api/admin/login', { body: { email: 'helper@pgh.test', password: 'sub-password' } })).token;
+  assert.equal((await ok(db, 'GET', '/api/admin/me', { token: sub2 })).email, 'helper@pgh.test');
+  assert.equal((await ok(db, 'GET', '/api/admin/me', { token: boss })).email, 'boss@pgh.test');
+  // a login made before accounts were recorded just has no email
+  db.sessions[sub].email = undefined;
+  assert.deepEqual(await ok(db, 'GET', '/api/admin/me', { token: sub }), { email: null, owner: false });
+  // after logging out the login no longer works
+  await ok(db, 'POST', '/api/admin/logout', { token: sub2 });
+  await fail(db, 'GET', '/api/admin/me', 401, { token: sub2 });
+});

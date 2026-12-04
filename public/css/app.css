@@ -421,3 +421,9 @@ body.super.dark .dt-wrap.on button.dt{color:#0E1020}
 body.super.dark .dt-wrap.on button.dt-x{color:rgba(14,16,32,.7)}
 body.super.dark .dt-wrap button:hover:not(:disabled){background:rgba(255,255,255,.1)}
 body.super.dark .dt-wrap.on button:hover:not(:disabled){background:rgba(0,0,0,.12)}
+/* which account is logged in */
+.who{display:inline-flex;align-items:center;gap:8px;max-width:260px;padding:3px 12px 3px 4px;border:1px solid var(--line);border-radius:999px;background:#fff;font-size:13px}
+.who .avatar{width:26px;height:26px;font-size:12px}
+.who-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--strong);font-weight:600}
+@media(max-width:560px){.who{max-width:100%}}
+body.super.dark .who{background:#232850;border-color:#363D70}
